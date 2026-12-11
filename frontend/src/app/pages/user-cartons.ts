@@ -23,7 +23,7 @@ import { conMensaje } from '../core/loading';
 import { SessionService } from '../core/session';
 import { Tabla } from '../core/tablas';
 import { VentaParticipante } from './add-user';
-import { Participante } from './user-list';
+import { AVISO_VENTAS_CERRADAS, Participante } from './user-list';
 
 @Component({
   selector: 'app-user-cartons',
@@ -85,14 +85,23 @@ import { Participante } from './user-list';
               >
                 <lucide-icon [img]="PrinterIcon" [size]="16" /> Imprimir tablas
               </button>
-              <a
-                [routerLink]="['/admin/user', userId(), 'add-carton']"
-                class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg font-bold"
-              >
-                <lucide-icon [img]="PlusIcon" [size]="16" /> Añadir Cartón
-              </a>
+              @if (!ventasCerradas()) {
+                <a
+                  [routerLink]="['/admin/user', userId(), 'add-carton']"
+                  class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg font-bold"
+                >
+                  <lucide-icon [img]="PlusIcon" [size]="16" /> Añadir Cartón
+                </a>
+              }
             </div>
           </div>
+          @if (ventasCerradas()) {
+            <div
+              class="mt-4 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200 px-4 py-3 rounded-lg text-sm"
+            >
+              {{ avisoCerradas }}
+            </div>
+          }
           @if (participante()?.ventas?.length) {
             <div class="mt-4 text-sm text-gray-600 dark:text-gray-300">
               <p class="font-semibold">Ventas</p>
@@ -222,6 +231,9 @@ export class UserCartons implements OnInit {
   protected readonly cartones = signal<Tabla[]>([]);
   protected readonly loading = signal(true);
   protected readonly search = signal('');
+  /** El vendedor ya entregó el dinero: no puede agregar tablas. */
+  protected readonly ventasCerradas = signal(false);
+  protected readonly avisoCerradas = AVISO_VENTAS_CERRADAS;
   protected readonly filtrados = computed(() => {
     const q = this.search().toLowerCase();
     return this.cartones().filter((c) => (c.serial || '').toLowerCase().includes(q));
@@ -233,7 +245,7 @@ export class UserCartons implements OnInit {
 
   private async cargar(): Promise<void> {
     try {
-      const [resp, ficha] = await Promise.all([
+      const [resp, ficha, cola] = await Promise.all([
         firstValueFrom(
           this.http.get<{ success: boolean; tablas?: Tabla[] }>(
             `/api/obtenerTablasParticipante/${this.userId()}`,
@@ -245,7 +257,9 @@ export class UserCartons implements OnInit {
             participante?: Participante & { ventas?: VentaParticipante[] };
           }>(`/api/participante/${this.userId()}`),
         ),
+        firstValueFrom(this.http.get<{ ventas_cerradas?: boolean }>('/api/cola-tablas')),
       ]);
+      this.ventasCerradas.set(!!cola.ventas_cerradas);
       if (!resp.success) return;
       this.cartones.set(resp.tablas || []);
       this.participante.set(ficha.participante || null);

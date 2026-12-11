@@ -36,6 +36,8 @@ _USER_FIELDS = {
     "tipo_usuario": 1,
     "rol": 1,
     "roles": 1,
+    "entrego_dinero": 1,
+    "entrego_dinero_fecha": 1,
 }
 _PROMOS = tuple(PROMOCIONES)
 
@@ -192,6 +194,8 @@ class ReportService:
                 "roles": roles_de(u),
                 **{k: u.get(k) for k in ("usuario", "curso", "especialidad", "nivel", "paralelo")},
                 "curso_key": curso_animador.get(str(u["_id"])),
+                "entrego_dinero": bool(u.get("entrego_dinero")),
+                "entrego_dinero_fecha": u.get("entrego_dinero_fecha"),
             }
         por_vendedor: dict[str, dict[str, Any]] = {uid: _ventas_vacias() for uid in usuarios}
         por_rol: dict[str, dict[str, Any]] = {rol: _ventas_vacias() for rol in (*ROLES, ADMIN_ROL)}
@@ -251,6 +255,9 @@ class ReportService:
                 "rol_nombre": etiquetas(usuarios[uid]["roles"]),
                 # Curso (paralelo) del vendedor; None si no tiene (se muestra "-").
                 "curso": _nombre_curso(usuarios[uid].get("curso_key")),
+                # Ya entregó el dinero a Financiero (sus ventas quedan cerradas).
+                "entrego_dinero": usuarios[uid]["entrego_dinero"],
+                "entrego_dinero_fecha": usuarios[uid]["entrego_dinero_fecha"],
                 **ventas,
             }
             for uid, ventas in por_vendedor.items()

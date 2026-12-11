@@ -36,6 +36,9 @@ import {
 } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
+import { errorMessage } from '../core/http';
+import { SessionService } from '../core/session';
+
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Title, Tooltip, Legend);
 
 type PromoKey = 'paquete_5' | 'paquete_2' | 'suelta';
@@ -62,6 +65,9 @@ interface VentaVendedor extends Ventas {
   rol_nombre: string;
   /** Curso (paralelo) del vendedor; null si no tiene. */
   curso?: string | null;
+  /** Ya entregó el dinero a Financiero: sus ventas quedan cerradas. */
+  entrego_dinero?: boolean;
+  entrego_dinero_fecha?: string | null;
 }
 
 interface VentaCurso extends Ventas {
@@ -333,7 +339,12 @@ function cursoTarjeta(c?: VentaCurso | null): string {
               >
                 <tr>
                   @for (h of headersVendedor; track $index) {
-                    <th class="px-3 py-2" [class]="$index > 2 ? 'text-right' : 'text-left'">
+                    <th
+                      class="px-3 py-2"
+                      [class]="
+                        $index === 1 ? 'text-center' : $index > 3 ? 'text-right' : 'text-left'
+                      "
+                    >
                       {{ h }}
                     </th>
                   }
@@ -341,8 +352,23 @@ function cursoTarjeta(c?: VentaCurso | null): string {
               </thead>
               <tbody class="text-gray-800 dark:text-gray-100">
                 @for (v of vendedores(); track v.id) {
-                  <tr class="border-t border-gray-200 dark:border-gray-700">
+                  <tr
+                    class="border-t border-gray-200 dark:border-gray-700"
+                    [class.bg-green-50]="v.entrego_dinero"
+                    [class.dark:bg-green-900/20]="v.entrego_dinero"
+                  >
                     <td class="px-3 py-2">{{ v.nombre }}</td>
+                    <td class="px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        class="h-4 w-4 accent-green-600 cursor-pointer disabled:cursor-not-allowed"
+                        [checked]="!!v.entrego_dinero"
+                        [disabled]="guardando() === v.id || v.id === miId()"
+                        [title]="tituloEntrega(v)"
+                        [attr.aria-label]="'Entregó el dinero: ' + v.nombre"
+                        (change)="marcarEntrega(v, $any($event.target))"
+                      />
+                    </td>
                     <td class="px-3 py-2">{{ v.rol_nombre }}</td>
                     <td class="px-3 py-2">{{ v.curso || '-' }}</td>
                     <td class="px-3 py-2 text-right">{{ v.participantes }}</td>
@@ -404,6 +430,55 @@ function cursoTarjeta(c?: VentaCurso | null): string {
 })
 export class Reports implements OnInit {
   private readonly http = inject(HttpClient);
+  private readonly session = inject(SessionService);
+  /** Id del usuario conectado: Financiero no puede marcar su propia entrega. */
+  protected readonly miId = computed(() =>
+    this.session.isAdmin() ? null : this.session.user()?.id || null,
+  );
+  /** Vendedor cuya entrega se está guardando. */
+  protected readonly guardando = signal<string | null>(null);
+
+  protected tituloEntrega(v: VentaVendedor): string {
+    if (v.id === this.miId()) return 'Tu entrega la marca otro Financiero o el administrador';
+    if (!v.entrego_dinero) return 'Marcar cuando entregue el dinero (ya no podrá vender)';
+    const fecha = v.entrego_dinero_fecha ? new Date(v.entrego_dinero_fecha).toLocaleString() : '';
+    return `Entregó el dinero${fecha ? ' (' + fecha + ')' : ''} · desmarcar para que vuelva a vender`;
+  }
+
+  /** Marca o desmarca que el vendedor entregó el dinero (bloquea o desbloquea sus ventas). */
+  protected async marcarEntrega(v: VentaVendedor, input: HTMLInputElement): Promise<void> {
+    const entrego = input.checked;
+    const pregunta = entrego
+      ? `¿${v.nombre} entregó el dinero de sus ventas ($${v.monto})?\n\nYa no podrá registrar participantes ni agregar tablas.`
+      : `¿Desmarcar la entrega de ${v.nombre}?\n\nPodrá volver a vender.`;
+    if (!confirm(pregunta)) {
+      input.checked = !entrego;
+      return;
+    }
+    this.guardando.set(v.id);
+    try {
+      const resp = await firstValueFrom(
+        this.http.put<{ entrego_dinero: boolean; entrego_dinero_fecha: string | null }>(
+          `/api/vendedores/${v.id}/entrega-dinero`,
+          { entrego },
+        ),
+      );
+      const r = this.reportes();
+      if (r) {
+        this.reportes.set({
+          ...r,
+          ventas_por_vendedor: r.ventas_por_vendedor.map((x) =>
+            x.id === v.id ? { ...x, ...resp } : x,
+          ),
+        });
+      }
+    } catch (err) {
+      input.checked = !entrego;
+      alert(errorMessage(err, 'No se pudo guardar la entrega.'));
+    } finally {
+      this.guardando.set(null);
+    }
+  }
   private readonly canvases = viewChildren<ElementRef<HTMLCanvasElement>>('chart');
   private charts: Chart[] = [];
 
@@ -437,6 +512,7 @@ export class Reports implements OnInit {
   ];
   protected readonly headersVendedor = [
     'Vendedor',
+    'Entregó dinero',
     'Rol',
     'Curso',
     'Participantes',

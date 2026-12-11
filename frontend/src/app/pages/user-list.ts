@@ -38,7 +38,13 @@ interface Cola {
   vendidas: number;
   disponibles: number;
   siguiente: string | null;
+  /** El vendedor ya entregó el dinero a Financiero: no puede vender más. */
+  ventas_cerradas?: boolean;
 }
+
+/** Aviso para el vendedor que ya entregó el dinero (también en Cartones del participante). */
+export const AVISO_VENTAS_CERRADAS =
+  'Ya entregaste el dinero de tus ventas a Financiero. Puedes ver tus participantes y sus tablas, pero ya no puedes registrar participantes ni agregar tablas.';
 
 interface PorUsuarioResponse {
   success: boolean;
@@ -81,16 +87,26 @@ const TH = 'px-6 py-3 text-left text-xs font-semibold uppercase text-gray-500 da
               }
             </div>
 
-            <button
-              type="button"
-              (click)="anadir()"
-              [disabled]="!cola()?.disponibles"
-              class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-blue-700 disabled:opacity-60"
-            >
-              <lucide-icon [img]="PlusIcon" [size]="16" /> Añadir Participante
-            </button>
+            @if (!cola()?.ventas_cerradas) {
+              <button
+                type="button"
+                (click)="anadir()"
+                [disabled]="!cola()?.disponibles"
+                class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-blue-700 disabled:opacity-60"
+              >
+                <lucide-icon [img]="PlusIcon" [size]="16" /> Añadir Participante
+              </button>
+            }
           </div>
         </div>
+
+        @if (cola()?.ventas_cerradas) {
+          <div
+            class="mb-6 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200 px-4 py-3 rounded-lg"
+          >
+            {{ avisoCerradas }}
+          </div>
+        }
 
         <div class="mb-6 relative">
           <lucide-icon
@@ -211,6 +227,7 @@ export class UserList implements OnInit {
   protected readonly usuarioDoc = signal<UsuarioDoc | null>(null);
   protected readonly search = signal('');
   protected readonly cola = signal<Cola | null>(null);
+  protected readonly avisoCerradas = AVISO_VENTAS_CERRADAS;
   protected readonly loading = signal(true);
   protected readonly error = signal('');
 
@@ -270,6 +287,10 @@ export class UserList implements OnInit {
 
   protected async anadir(): Promise<void> {
     await this.cargar();
+    if (this.cola()?.ventas_cerradas) {
+      alert(AVISO_VENTAS_CERRADAS);
+      return;
+    }
     if (!this.cola()?.disponibles) {
       alert('Ya no quedan tablas disponibles para vender.');
       return;

@@ -17,6 +17,8 @@ Invariantes que este servicio mantiene en todos los flujos:
   alumnos; esas ventas quedan con su rol (venta externa del rol, no del curso).
   Pueden agregar tablas a cualquier alumno. Ver ``domain/roles.py``.
 - Solo el administrador quita tablas o elimina participantes.
+- Un vendedor que ya entregó el dinero a Financiero no puede vender más
+  (``services/entregas.py``).
 - Toda venta lleva el **correo** del comprador (obligatorio): ahí se le envían
   sus tablas. Si es alumno debe ser su correo institucional y se guarda también
   en su ficha de ``Estudiantes`` (con él inicia sesión y ve sus tablas).
@@ -43,6 +45,7 @@ from ..domain.pricing import calcular_total
 from ..domain.roles import ADMIN_ROL, ALUMNO, ANIMADOR_ROL, SOLO_EXTERNOS, rol_de, rol_para_venta, roles_de
 from ..errors import ApiError, Conflict, Forbidden, NotFound
 from ..utils import require_object_id, safe_int, serialize_mongo_doc, try_object_id
+from .entregas import ensure_can_sell
 from .queue import TableQueue
 
 ADMIN = 0
@@ -343,6 +346,7 @@ class ParticipantService:
             data["registrado_por"], "El campo 'registrado_por' debe ser un ID de usuario válido."
         )
         seller = self.get_user(seller_id)
+        ensure_can_sell(seller)
         tipo, rol = self._sale_type(seller, data.get("tipo"), data.get("rol_venta"))
         if not nombre:
             raise ApiError("El campo 'nombre' es obligatorio.")
@@ -431,7 +435,9 @@ class ParticipantService:
             raise ApiError("Debe proporcionar el ID del usuario.")
         participante = self.get_participant(participant_id)
         actor_id = require_object_id(usuario_id, "ID de usuario inválido.")
-        rol = self._rol_to_add(self.get_user(actor_id), participante, rol_venta)
+        actor = self.get_user(actor_id)
+        ensure_can_sell(actor)
+        rol = self._rol_to_add(actor, participante, rol_venta)
 
         table_ids = self._take_tables(allow_serials, refs, cantidad, participant_id)
         old_count = len(participante.get("tablas") or [])

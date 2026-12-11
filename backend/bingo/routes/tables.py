@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, jsonify, request
 
-from ..auth import require_reports
+from ..auth import current_identity, require_reports
 from ..db import get_db
+from ..services.entregas import marcar_entrega, ventas_cerradas
 from ..services.queue import TableQueue
 from ..services.reports import ReportService
 from ..services.tables import PeopleService, TableService
@@ -54,7 +55,11 @@ def obtener_tablas_consecutivas() -> Response:
 @bp.get("/cola-tablas")
 def cola_tablas() -> Response:
     """Estado de la cola de venta: total, vendidas, disponibles y próxima tabla."""
-    return jsonify({"success": True, **TableQueue(get_db()).status()})
+    identity = current_identity()
+    # ventas_cerradas: el vendedor ya entregó el dinero y el panel oculta "Añadir".
+    return jsonify(
+        {"success": True, **TableQueue(get_db()).status(), "ventas_cerradas": ventas_cerradas(identity.user)}
+    )
 
 
 @bp.get("/estudiante/<busqueda>")
@@ -77,3 +82,14 @@ def buscar_docente(busqueda: str) -> Response:
 @require_reports
 def obtener_reportes() -> Response:
     return jsonify({"success": True, "reportes": ReportService(get_db()).build()})
+
+
+@bp.put("/vendedores/<vendedor_id>/entrega-dinero")
+@require_reports
+def marcar_entrega_dinero(vendedor_id: str) -> Response:
+    """Financiero o admin marca (``{"entrego": true}``) o desmarca que el vendedor entregó el dinero."""
+    identity = current_identity()
+    estado = marcar_entrega(
+        get_db(), vendedor_id, bool(json_body().get("entrego")), identity.user_id, identity.is_admin
+    )
+    return jsonify({"success": True, **estado})
