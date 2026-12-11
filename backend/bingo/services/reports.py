@@ -5,6 +5,11 @@ Las ventas se cuentan por cada venta registrada en el participante
 hizo. Así, si secretaría agrega tablas a un alumno, esas tablas cuentan para
 secretaría y no para el curso del alumno. Los conteos por curso, nivel y
 paralelo solo incluyen participantes con alguna venta del rol animador.
+
+Ventas por curso (paralelo): cada venta con rol animador cuenta para el curso
+del animador que la hizo. Se listan todos los cursos (los de ``Estudiantes`` y
+los que tengan animador); los que no tienen ninguna venta quedan como
+"pendientes por entregar".
 """
 
 from __future__ import annotations
@@ -16,7 +21,10 @@ from ..db import Collections
 from ..domain.pricing import PROMOCIONES, calcular_total, desglose
 from ..domain.roles import ADMIN_ROL, ANIMADOR_ROL, ETIQUETAS, ROLES, etiquetas, rol_de, roles_de
 from ..utils import safe_int, try_object_id
+from .animators import AnimatorService, course_key, course_label, course_of
 from .participants import sales_of
+
+CursoKey = tuple[str, str, int, str]
 
 _USER_FIELDS = {
     "nombres_completos": 1,
@@ -50,6 +58,7 @@ def _contar_ventas(
     por_vendedor: dict[str, dict[str, Any]],
     por_rol: dict[str, dict[str, Any]],
     ventas_por_usuario: Counter[str],
+    por_curso: dict[CursoKey, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Suma cada venta del participante a su vendedor y al rol con que se hizo.
 
@@ -59,6 +68,7 @@ def _contar_ventas(
     registrador = usuarios.get(str(try_object_id(p.get("registrado_por"))), {})
     vistos_vendedor: set[str] = set()
     vistos_rol: set[str] = set()
+    vistos_curso: set[CursoKey] = set()
     u_curso: dict[str, Any] | None = None
     for venta in sales_of(p, str(registrador.get("rol") or ANIMADOR_ROL)):
         n = len(venta.get("tablas") or [])
@@ -73,13 +83,69 @@ def _contar_ventas(
         _sumar(por_rol.setdefault(rol, _ventas_vacias()), n, monto, promos, rol not in vistos_rol)
         vistos_rol.add(rol)
         ventas_por_usuario[str(u.get("nombre", "Desconocido"))] += monto
-        if rol == ANIMADOR_ROL and u_curso is None:
+        if rol != ANIMADOR_ROL:
+            continue
+        if u_curso is None:
             u_curso = u
+        key = u.get("curso_key")
+        if por_curso is not None and key is not None:
+            _sumar(por_curso.setdefault(key, _ventas_vacias()), n, monto, promos, key not in vistos_curso)
+            vistos_curso.add(key)
     return u_curso
 
 
 def _top(counter: Counter[str]) -> str | None:
     return counter.most_common(1)[0][0] if counter else None
+
+
+def _nombre_curso(key: CursoKey | None) -> str | None:
+    if key is None:
+        return None
+    return course_label({"curso": key[0], "especialidad": key[1], "nivel": key[2], "paralelo": key[3]})
+
+
+def _cursos_del_animador(cols: Collections) -> dict[str, CursoKey]:
+    """Curso (clave) de cada usuario animador, según ``Animadores.usuario_id``."""
+    out: dict[str, CursoKey] = {}
+    for doc in cols.animators.find({"curso": {"$exists": True}, "usuario_id": {"$ne": None}}):
+        course = course_of(doc)
+        if course is not None and "animador" in roles_de(doc):
+            out[str(doc["usuario_id"])] = course_key(course)
+    return out
+
+
+def _ventas_por_curso(cols: Collections, ventas: dict[CursoKey, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Todos los cursos con lo vendido por su animador (0 si no vendió), del que más vende al que menos."""
+    cursos = {course_key(c): c for c in AnimatorService(cols, "").courses()}
+    for key in ventas:  # cursos con ventas que ya no están en Estudiantes
+        cursos.setdefault(key, {"curso": key[0], "especialidad": key[1], "nivel": key[2], "paralelo": key[3]})
+    filas = []
+    for key, c in cursos.items():
+        v = ventas.get(key) or _ventas_vacias()
+        filas.append(
+            {
+                "curso": c["curso"],
+                "especialidad": c.get("especialidad") or "",
+                "nivel": c.get("nivel"),
+                "paralelo": c["paralelo"],
+                "nombre": course_label(c),
+                "animador": c.get("animador"),
+                "estudiantes": c.get("estudiantes", 0),
+                **v,
+            }
+        )
+    filas.sort(key=lambda f: (-f["tablas"], -f["monto"], f["nombre"]))
+    return filas
+
+
+def _resumen_cursos(filas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Curso que más vendió, el que menos (entre los que vendieron) y los pendientes (0 participantes)."""
+    con_ventas = [f for f in filas if f["participantes"] > 0]
+    return {
+        "curso_mas_vendido": con_ventas[0] if con_ventas else None,
+        "curso_menos_vendido": con_ventas[-1] if con_ventas else None,
+        "cursos_pendientes": [f for f in filas if f["participantes"] == 0],
+    }
 
 
 class ReportService:
@@ -115,6 +181,7 @@ class ReportService:
         user_ids = {oid for p in participantes if (oid := try_object_id(p.get("registrado_por")))}
         user_ids |= {v.get("vendedor") for p in participantes for v in p.get("ventas") or [] if v.get("vendedor")}
         usuarios: dict[str, dict[str, Any]] = {}
+        curso_animador = _cursos_del_animador(self.cols)
         # Todos los vendedores (aunque no hayan vendido) más quienes registraron participantes.
         for u in self.cols.users.find(
             {"$or": [{"tipo_usuario": {"$ne": 0}}, {"_id": {"$in": list(user_ids)}}]}, _USER_FIELDS
@@ -124,6 +191,7 @@ class ReportService:
                 "rol": rol_de(u),
                 "roles": roles_de(u),
                 **{k: u.get(k) for k in ("usuario", "curso", "especialidad", "nivel", "paralelo")},
+                "curso_key": curso_animador.get(str(u["_id"])),
             }
         por_vendedor: dict[str, dict[str, Any]] = {uid: _ventas_vacias() for uid in usuarios}
         por_rol: dict[str, dict[str, Any]] = {rol: _ventas_vacias() for rol in (*ROLES, ADMIN_ROL)}
@@ -137,6 +205,7 @@ class ReportService:
         por_curso: Counter[str] = Counter()
         por_paralelo: Counter[str] = Counter()
         por_especialidad: Counter[str] = Counter()
+        ventas_curso: dict[CursoKey, dict[str, Any]] = {}
 
         for p in participantes:
             num_tablas = len(p.get("tablas") or [])
@@ -149,7 +218,7 @@ class ReportService:
                 num_tablas
             )
 
-            u_curso = _contar_ventas(p, usuarios, por_vendedor, por_rol, ventas_por_usuario)
+            u_curso = _contar_ventas(p, usuarios, por_vendedor, por_rol, ventas_por_usuario, ventas_curso)
             if u_curso is None:
                 continue  # venta externa de un rol sin curso: no cuenta para cursos
             u = u_curso
@@ -180,6 +249,8 @@ class ReportService:
                 "rol": usuarios[uid]["rol"],
                 "roles": usuarios[uid]["roles"],
                 "rol_nombre": etiquetas(usuarios[uid]["roles"]),
+                # Curso (paralelo) del vendedor; None si no tiene (se muestra "-").
+                "curso": _nombre_curso(usuarios[uid].get("curso_key")),
                 **ventas,
             }
             for uid, ventas in por_vendedor.items()
@@ -194,7 +265,10 @@ class ReportService:
             }
             for rol, ventas in por_rol.items()
         ]
+        cursos = _ventas_por_curso(self.cols, ventas_curso)
         return {
+            "ventas_por_curso": cursos,
+            **_resumen_cursos(cursos),
             # Ventas reales (dinero con las promociones aplicadas).
             "tablas_vendidas": tablas_vendidas,
             "dinero_recaudado": dinero,

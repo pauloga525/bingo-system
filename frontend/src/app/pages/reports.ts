@@ -24,11 +24,13 @@ import {
 import {
   Award,
   BarChart3,
+  ClipboardList,
   DollarSign,
   LucideAngularModule,
   LucideIconData,
   Tag,
   Ticket,
+  TrendingDown,
   Trophy,
   Users,
 } from 'lucide-angular';
@@ -58,6 +60,18 @@ interface VentaVendedor extends Ventas {
   rol: string;
   roles?: string[];
   rol_nombre: string;
+  /** Curso (paralelo) del vendedor; null si no tiene. */
+  curso?: string | null;
+}
+
+interface VentaCurso extends Ventas {
+  nombre: string;
+  curso: string;
+  especialidad: string;
+  nivel: number | string;
+  paralelo: string;
+  animador?: string | null;
+  estudiantes: number;
 }
 
 interface Promocion {
@@ -74,6 +88,10 @@ interface Reportes {
   promociones: Record<PromoKey, Promocion>;
   ventas_por_rol: VentaRol[];
   ventas_por_vendedor: VentaVendedor[];
+  ventas_por_curso?: VentaCurso[];
+  curso_mas_vendido?: VentaCurso | null;
+  curso_menos_vendido?: VentaCurso | null;
+  cursos_pendientes?: VentaCurso[];
   total_tablas: number;
   tablas_ganadoras: number;
   total_participantes: number;
@@ -100,6 +118,11 @@ interface Grafico {
   label: string;
   data: Record<string, number>;
   color: string;
+}
+
+/** "Curso · 1° · A — 12 tablas ($25)" o "N/A". */
+function cursoTarjeta(c?: VentaCurso | null): string {
+  return c ? `${c.nombre} — ${c.tablas} tablas ($${c.monto})` : 'N/A';
 }
 
 @Component({
@@ -182,6 +205,95 @@ interface Grafico {
           </div>
         </div>
 
+        <!-- Ventas por curso (paralelo) -->
+        <div class="bg-white dark:bg-gray-900 p-6 rounded-lg border shadow-sm mb-10">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+            <h2 class="text-xl font-bold text-gray-900 dark:text-white">Ventas por curso</h2>
+            <input
+              [value]="buscarCurso()"
+              (input)="buscarCurso.set($any($event.target).value)"
+              placeholder="Buscar curso o animador"
+              class="border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-lg px-3 py-1.5 text-sm"
+            />
+          </div>
+          <p class="text-sm text-gray-500 mb-4">
+            Lo vendido por el animador de cada curso y paralelo, del que más vendió al que menos.
+          </p>
+          <div class="overflow-x-auto max-h-[32rem]">
+            <table class="min-w-full text-sm">
+              <thead
+                class="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 sticky top-0"
+              >
+                <tr>
+                  @for (h of headersCurso; track $index) {
+                    <th class="px-3 py-2" [class]="$index > 2 ? 'text-right' : 'text-left'">
+                      {{ h }}
+                    </th>
+                  }
+                </tr>
+              </thead>
+              <tbody class="text-gray-800 dark:text-gray-100">
+                @for (c of cursos(); track c.nombre; let i = $index) {
+                  <tr class="border-t border-gray-200 dark:border-gray-700">
+                    <td class="px-3 py-2 text-gray-500">{{ i + 1 }}</td>
+                    <td class="px-3 py-2 font-medium">{{ c.nombre }}</td>
+                    <td class="px-3 py-2">{{ c.animador || '-' }}</td>
+                    <td class="px-3 py-2 text-right">{{ c.estudiantes }}</td>
+                    <td class="px-3 py-2 text-right">{{ c.participantes }}</td>
+                    <td class="px-3 py-2 text-right font-semibold">{{ c.tablas }}</td>
+                    <td class="px-3 py-2 text-right">\${{ c.monto }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td
+                      [attr.colspan]="headersCurso.length"
+                      class="px-3 py-4 text-center text-gray-500"
+                    >
+                      No hay cursos para mostrar.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Cursos pendientes por entregar (0 participantes) -->
+        <div class="bg-white dark:bg-gray-900 p-6 rounded-lg border shadow-sm mb-10">
+          <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-1">
+            Cursos pendientes por entregar ({{ pendientes().length }})
+          </h2>
+          <p class="text-sm text-gray-500 mb-4">Cursos que todavía no tienen participantes.</p>
+          @if (pendientes().length) {
+            <div class="overflow-x-auto max-h-[24rem]">
+              <table class="min-w-full text-sm">
+                <thead
+                  class="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 sticky top-0"
+                >
+                  <tr>
+                    <th class="px-3 py-2 text-left">Curso</th>
+                    <th class="px-3 py-2 text-left">Animador</th>
+                    <th class="px-3 py-2 text-right">Alumnos</th>
+                  </tr>
+                </thead>
+                <tbody class="text-gray-800 dark:text-gray-100">
+                  @for (c of pendientes(); track c.nombre) {
+                    <tr class="border-t border-gray-200 dark:border-gray-700">
+                      <td class="px-3 py-2 font-medium">{{ c.nombre }}</td>
+                      <td class="px-3 py-2">{{ c.animador || '-' }}</td>
+                      <td class="px-3 py-2 text-right">{{ c.estudiantes }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="text-green-700 dark:text-green-400">
+              Todos los cursos ya tienen participantes.
+            </p>
+          }
+        </div>
+
         <!-- Ventas por vendedor -->
         <div class="bg-white dark:bg-gray-900 p-6 rounded-lg border shadow-sm mb-10">
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -221,7 +333,7 @@ interface Grafico {
               >
                 <tr>
                   @for (h of headersVendedor; track $index) {
-                    <th class="px-3 py-2" [class]="$index > 1 ? 'text-right' : 'text-left'">
+                    <th class="px-3 py-2" [class]="$index > 2 ? 'text-right' : 'text-left'">
                       {{ h }}
                     </th>
                   }
@@ -232,6 +344,7 @@ interface Grafico {
                   <tr class="border-t border-gray-200 dark:border-gray-700">
                     <td class="px-3 py-2">{{ v.nombre }}</td>
                     <td class="px-3 py-2">{{ v.rol_nombre }}</td>
+                    <td class="px-3 py-2">{{ v.curso || '-' }}</td>
                     <td class="px-3 py-2 text-right">{{ v.participantes }}</td>
                     <td class="px-3 py-2 text-right font-semibold">{{ v.tablas }}</td>
                     <td class="px-3 py-2 text-right">\${{ v.monto }}</td>
@@ -312,9 +425,20 @@ export class Reports implements OnInit {
     '2 por $5',
     '1 por $3',
   ];
+  protected readonly buscarCurso = signal('');
+  protected readonly headersCurso = [
+    '#',
+    'Curso',
+    'Animador',
+    'Alumnos',
+    'Participantes',
+    'Tablas',
+    'Dinero',
+  ];
   protected readonly headersVendedor = [
     'Vendedor',
     'Rol',
+    'Curso',
     'Participantes',
     'Tablas',
     'Dinero',
@@ -338,9 +462,16 @@ export class Reports implements OnInit {
       (v) =>
         (!rol || (v.roles || [v.rol]).includes(rol)) &&
         (!this.soloConVentas() || v.tablas > 0) &&
-        (!q || `${v.nombre} ${v.usuario || ''}`.toLowerCase().includes(q)),
+        (!q || `${v.nombre} ${v.usuario || ''} ${v.curso || ''}`.toLowerCase().includes(q)),
     );
   });
+  protected readonly cursos = computed(() => {
+    const q = this.buscarCurso().trim().toLowerCase();
+    return (this.reportes()?.ventas_por_curso || []).filter(
+      (c) => !q || `${c.nombre} ${c.animador || ''}`.toLowerCase().includes(q),
+    );
+  });
+  protected readonly pendientes = computed(() => this.reportes()?.cursos_pendientes || []);
 
   constructor() {
     // Dibuja los gráficos cuando sus <canvas> aparecen en la vista.
@@ -434,6 +565,27 @@ export class Reports implements OnInit {
           (r.promociones?.paquete_5?.cantidad || 0) + (r.promociones?.paquete_2?.cantidad || 0),
         bg: 'bg-indigo-100',
         fg: 'text-indigo-600',
+      },
+      {
+        icon: Trophy,
+        title: 'Curso que más vendió',
+        value: cursoTarjeta(r.curso_mas_vendido),
+        bg: 'bg-amber-100',
+        fg: 'text-amber-600',
+      },
+      {
+        icon: TrendingDown,
+        title: 'Curso que menos vendió',
+        value: cursoTarjeta(r.curso_menos_vendido),
+        bg: 'bg-rose-100',
+        fg: 'text-rose-600',
+      },
+      {
+        icon: ClipboardList,
+        title: 'Cursos pendientes por entregar',
+        value: `${r.cursos_pendientes?.length || 0} de ${r.ventas_por_curso?.length || 0}`,
+        bg: 'bg-gray-100',
+        fg: 'text-gray-600',
       },
       {
         icon: Trophy,
