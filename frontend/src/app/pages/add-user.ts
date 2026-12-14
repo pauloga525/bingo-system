@@ -10,7 +10,8 @@ import { firstValueFrom } from 'rxjs';
 import { errorBody, errorMessage, isConflict } from '../core/http';
 import { conMensaje, sinCarga } from '../core/loading';
 import { CARGOS, Cargo, SessionService, TipoVenta } from '../core/session';
-import { calcularTotal, textoPromociones } from '../core/tablas';
+import { cobroAdicional, calcularTotal, textoPromociones } from '../core/tablas';
+import { TarifaService } from '../core/tarifa';
 import { RolVenta } from '../shared/rol-venta';
 
 type Tipo = TipoVenta;
@@ -47,6 +48,7 @@ interface Existente {
   puede_agregar: boolean;
   ventas: VentaParticipante[];
   tablas: unknown[];
+  total_pagar?: number;
 }
 
 const VACIO: Datos = {
@@ -338,6 +340,7 @@ export class AddUser {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly session = inject(SessionService);
+  private readonly tarifas = inject(TarifaService);
   protected readonly ArrowLeftIcon = ArrowLeft;
   protected readonly LoaderIcon = Loader;
   protected readonly PlusCircleIcon = PlusCircle;
@@ -393,14 +396,17 @@ export class AddUser {
   });
 
   private readonly yaTiene = computed(() => this.existente()?.tablas.length || 0);
-  protected readonly totalPagar = computed(
-    () => calcularTotal(this.yaTiene() + this.cantidad()) - calcularTotal(this.yaTiene()),
-  );
+  protected readonly totalPagar = computed(() => {
+    const tarifa = this.tarifas.tarifa();
+    const pagado = this.existente()?.total_pagar ?? calcularTotal(this.yaTiene(), tarifa);
+    return cobroAdicional(pagado, this.yaTiene(), this.cantidad(), tarifa);
+  });
   protected readonly promociones = computed(() =>
-    textoPromociones(this.yaTiene() + this.cantidad()),
+    textoPromociones(this.yaTiene() + this.cantidad(), this.tarifas.tarifa()),
   );
 
   constructor() {
+    void this.tarifas.cargar();
     void this.verCola();
   }
 

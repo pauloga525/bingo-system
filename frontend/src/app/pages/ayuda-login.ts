@@ -77,17 +77,13 @@ type Publico = 'uets' | 'externo';
             <li>Pulsa la pestaña <b>Público general</b>.</li>
             <li>
               Escribe la <b>cédula y el correo que diste al comprar</b> y pulsa
-              <b>Enviar código</b>.
+              <b>Ver mis tablas</b>.
             </li>
-            <li>
-              Revisa tu correo (y la carpeta de spam): te llega un código de 6 dígitos que vale 10
-              minutos.
-            </li>
-            <li>Escribe el código y pulsa <b>Ver mis tablas</b>. Desde ahí puedes descargarlas.</li>
+            <li>Verás tus tablas. Pulsa <b>Descargar PDF</b> para guardarlas o imprimirlas.</li>
           </ol>
           <p class="text-xs text-gray-400">
-            No necesitas crear una cuenta. Si no llega el código, revisa que la cédula y el correo
-            sean exactamente los de tu compra.
+            No necesitas crear una cuenta. Si no puedes entrar, revisa que la cédula y el correo
+            sean exactamente los de tu compra o consulta a quien te vendió las tablas.
           </p>
         }
 

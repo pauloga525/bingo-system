@@ -11,8 +11,11 @@ Invariantes que este servicio mantiene en todos los flujos:
   ``ventas`` se leen como una sola venta de ``registrado_por``.
 - ``Users.usedTables`` / ``Users.total_vendido`` = tablas y monto de las
   ventas hechas por ese usuario.
-- ``Participantes.total_pagar`` = ``calcular_total(len(tablas))``; cada venta
-  posterior cobra solo la diferencia.
+- ``Participantes.total_pagar`` = suma de lo cobrado. La primera venta cobra
+  ``calcular_total(n)`` con la tarifa vigente (promociones del administrador,
+  ``services/promotions.py``); las siguientes cobran la diferencia
+  (``cobro_adicional``). Cada venta guarda su desglose de promociones
+  (``promos``), así un cambio de promociones no altera las ventas hechas.
 - Los roles sin curso (secretaría, financiero, ...) venden a externos y a
   alumnos; esas ventas quedan con su rol (venta externa del rol, no del curso).
   Pueden agregar tablas a cualquier alumno. Ver ``domain/roles.py``.
@@ -41,11 +44,12 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from ..db import Collections, Doc
-from ..domain.pricing import calcular_total
+from ..domain.pricing import Tarifa, calcular_total, cobro_adicional, desglose
 from ..domain.roles import ADMIN_ROL, ALUMNO, ANIMADOR_ROL, SOLO_EXTERNOS, rol_de, rol_para_venta, roles_de
 from ..errors import ApiError, Conflict, Forbidden, NotFound
 from ..utils import require_object_id, safe_int, serialize_mongo_doc, try_object_id
 from .entregas import ensure_can_sell
+from .promotions import PromotionService
 from .queue import TableQueue
 
 ADMIN = 0
@@ -96,13 +100,14 @@ def sold_by(participante: Doc, user_id: Any) -> bool:
     return any(v.get("vendedor") == user_id for v in participante.get("ventas") or [])
 
 
-def _sale(seller_id: Any, rol: str, table_ids: list[ObjectId], monto: int) -> Doc:
+def _sale(seller_id: Any, rol: str, table_ids: list[ObjectId], monto: int, tarifa: Tarifa) -> Doc:
     return {
         "vendedor": seller_id,
         "rol": rol,
         "tablas": list(table_ids),
         "cantidad": len(table_ids),
         "monto": monto,
+        "promos": desglose(len(table_ids), tarifa),
         "fecha": datetime.now().isoformat(),
     }
 
@@ -360,7 +365,8 @@ class ParticipantService:
 
         participant_id = ObjectId()
         table_ids = self._take_tables(allow_serials, refs, data.get("cantidad_tablas"), participant_id)
-        total_pagar = calcular_total(len(table_ids))
+        tarifa = PromotionService(self.cols).tarifa()
+        total_pagar = calcular_total(len(table_ids), tarifa)
         doc: Doc = {
             "_id": participant_id,
             "nombre": nombre,
@@ -375,7 +381,7 @@ class ParticipantService:
             "paralelo": data.get("paralelo", ""),
             "animador": data.get("animador", ""),
             "tablas": table_ids,
-            "ventas": [_sale(seller_id, rol, table_ids, calcular_total(len(table_ids)))],
+            "ventas": [_sale(seller_id, rol, table_ids, total_pagar, tarifa)],
             "grupoAdetitss": data.get("grupoAdetitss", ""),
             "fecha_registro": datetime.now().isoformat(),
             "registrado_por": seller_id,
@@ -442,15 +448,17 @@ class ParticipantService:
         table_ids = self._take_tables(allow_serials, refs, cantidad, participant_id)
         old_count = len(participante.get("tablas") or [])
         old_total = safe_int(participante.get("total_pagar"), calcular_total(old_count))
-        new_total = calcular_total(old_count + len(table_ids))
-        venta = _sale(actor_id, rol, table_ids, new_total - old_total)
+        tarifa = PromotionService(self.cols).tarifa()
+        cobro = cobro_adicional(old_total, old_count, len(table_ids), tarifa)
+        new_total = old_total + cobro
+        venta = _sale(actor_id, rol, table_ids, cobro, tarifa)
         update: dict[str, Any] = {"$addToSet": {"tablas": {"$each": table_ids}}, "$set": {"total_pagar": new_total}}
         if isinstance(participante.get("ventas"), list):
             update["$push"] = {"ventas": venta}
         else:  # documento antiguo: se guarda su venta original y la nueva
             update["$set"]["ventas"] = [*sales_of(participante, self._legacy_rol(participante)), venta]
         self.cols.participants.update_one({"_id": participant_id}, update)
-        self._update_seller(actor_id, len(table_ids), new_total - old_total)
+        self._update_seller(actor_id, len(table_ids), cobro)
         return self._serials(table_ids)
 
     def remove_table(self, participant_id: ObjectId, table_id: ObjectId, usuario_id: Any) -> None:
@@ -462,7 +470,9 @@ class ParticipantService:
             raise NotFound("La tabla no pertenece a este participante.")
 
         old_total = safe_int(participante.get("total_pagar"), calcular_total(len(tablas)))
-        new_total = calcular_total(len(tablas) - 1)
+        tarifa = PromotionService(self.cols).tarifa()
+        # Nunca sube el total al quitar una tabla (p. ej. si se apagaron las promociones).
+        new_total = min(old_total, calcular_total(len(tablas) - 1, tarifa))
         delta = new_total - old_total
         ventas = sales_of(participante, self._legacy_rol(participante))
         vendedor = participante.get("registrado_por")
@@ -471,6 +481,7 @@ class ParticipantService:
                 venta["tablas"] = [t for t in venta["tablas"] if t != table_id]
                 venta["cantidad"] = len(venta["tablas"])
                 venta["monto"] = safe_int(venta.get("monto"), 0) + delta
+                venta["promos"] = desglose(venta["cantidad"], tarifa)
                 vendedor = venta.get("vendedor")
                 break
         self.cols.participants.update_one(

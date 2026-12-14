@@ -76,30 +76,92 @@ export const descargarTablasPDF = (tablas: Tabla[], titulo: string, archivo: str
   pdf.save(archivo);
 };
 
-/** Precio según la cantidad de tablas: 5 por $10, 2 por $5, 1 por $3. */
-export const calcularTotal = (numTablas: number): number => {
-  const { paquete5, paquete2, suelta } = desglose(numTablas);
-  return paquete5 * 10 + paquete2 * 5 + suelta * 3;
+// ---------------------------------------------------------------- precios
+// Misma regla que el backend (domain/pricing.py): la combinación más barata de las
+// promociones activas y tablas sueltas. La tarifa la fija el administrador.
+
+export interface Paquete {
+  tablas: number;
+  precio: number;
+  nombre?: string;
+}
+
+export interface Tarifa {
+  precio_unitario: number;
+  paquetes: Paquete[];
+}
+
+/** Tarifa con que nació el sistema; se usa hasta que llega la del servidor. */
+export const TARIFA_ORIGINAL: Tarifa = {
+  precio_unitario: 3,
+  paquetes: [
+    { tablas: 5, precio: 10 },
+    { tablas: 2, precio: 5 },
+  ],
 };
 
-/** Promociones que se aplican (misma regla que el backend): 5 por $10, 2 por $5, 1 por $3. */
-export const desglose = (
-  numTablas: number,
-): { paquete5: number; paquete2: number; suelta: number } => {
+/** Paquetes que se aplican: "{tablas}x{precio}" → cantidad (ej. {"5x10": 1, "1x3": 1}). */
+export const desglose = (numTablas: number, tarifa: Tarifa): Record<string, number> => {
   const n = Math.max(0, Math.floor(numTablas));
-  const resto = n % 5;
-  return { paquete5: Math.floor(n / 5), paquete2: Math.floor(resto / 2), suelta: resto % 2 };
+  const unidad: Paquete = { tablas: 1, precio: tarifa.precio_unitario };
+  const opciones = [...tarifa.paquetes.filter((p) => p.tablas > 1), unidad].sort(
+    (a, b) => b.tablas - a.tablas || a.precio - b.precio,
+  );
+  const costo = new Array<number>(n + 1).fill(0);
+  const eleccion = new Array<Paquete>(n + 1).fill(unidad);
+  for (let i = 1; i <= n; i++) {
+    costo[i] = costo[i - 1] + unidad.precio;
+    for (const p of opciones) {
+      if (p.tablas <= i && costo[i - p.tablas] + p.precio < costo[i]) {
+        costo[i] = costo[i - p.tablas] + p.precio;
+        eleccion[i] = p;
+      }
+    }
+  }
+  const out: Record<string, number> = {};
+  for (let i = n; i > 0; i -= eleccion[i].tablas) {
+    const key = `${eleccion[i].tablas}x${eleccion[i].precio}`;
+    out[key] = (out[key] || 0) + 1;
+  }
+  return out;
+};
+
+export const leerClave = (key: string): { tablas: number; precio: number } => {
+  const [tablas, precio] = key.split('x').map(Number);
+  return { tablas, precio };
+};
+
+/** Total a pagar por la cantidad de tablas con la tarifa dada. */
+export const calcularTotal = (numTablas: number, tarifa: Tarifa): number =>
+  Object.entries(desglose(numTablas, tarifa)).reduce(
+    (acc, [k, n]) => acc + leerClave(k).precio * n,
+    0,
+  );
+
+/** Lo que se cobra al agregar tablas: la diferencia, sin pasar del precio de las nuevas solas. */
+export const cobroAdicional = (
+  pagado: number,
+  antes: number,
+  nuevas: number,
+  tarifa: Tarifa,
+): number =>
+  Math.max(
+    0,
+    Math.min(calcularTotal(antes + nuevas, tarifa) - pagado, calcularTotal(nuevas, tarifa)),
+  );
+
+/** Nombre de un paquete del desglose: "5 por $10" o "Tabla suelta ($3)". */
+export const nombrePaquete = (key: string): string => {
+  const { tablas, precio } = leerClave(key);
+  return tablas === 1 ? `Tabla suelta ($${precio})` : `${tablas} por $${precio}`;
 };
 
 /** Texto como "1 × (5 por $10) + 1 × (2 por $5)"; vacío si no hay tablas. */
-export const textoPromociones = (numTablas: number): string => {
-  const d = desglose(numTablas);
-  return [
-    [d.paquete5, '5 por $10'],
-    [d.paquete2, '2 por $5'],
-    [d.suelta, '1 por $3'],
-  ]
-    .filter(([n]) => Number(n) > 0)
-    .map(([n, txt]) => `${n} × (${txt})`)
+export const textoPromociones = (numTablas: number, tarifa: Tarifa): string =>
+  Object.entries(desglose(numTablas, tarifa))
+    .sort(([a], [b]) => leerClave(b).tablas - leerClave(a).tablas)
+    .map(([k, n]) => {
+      const { tablas, precio } = leerClave(k);
+      return `${n} × (${tablas} por $${precio})`;
+    })
     .join(' + ');
-};

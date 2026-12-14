@@ -19,6 +19,7 @@ from bson import ObjectId
 from ..db import Collections, Doc
 from ..domain.pricing import calcular_total
 from ..errors import NotFound
+from ..utils import safe_int
 from .mailer import Attachment, Mail, Mailer, MailNotConfigured
 from .pdf_render import render_cards_pdf
 
@@ -36,7 +37,7 @@ def _send_logged(mailer: Mailer, mail: Mail) -> None:
 
 
 def send_mail_async(mailer: Mailer, mail: Mail, run_async: bool = True) -> None:
-    """Envía un correo suelto (p. ej. el código de acceso) sin bloquear la petición."""
+    """Envía un correo suelto (p. ej. un aviso) sin bloquear la petición."""
     if run_async:
         _EXECUTOR.submit(_send_logged, mailer, mail)
     else:
@@ -57,14 +58,14 @@ class TablesMailer:
     def build(self, participante: Doc, tablas: list[Doc]) -> Mail:
         nombre = f"{participante.get('nombre', '')} {participante.get('apellido', '')}".strip() or "participante"
         seriales = [str(t.get("serial", "")) for t in tablas]
-        total = calcular_total(len(seriales))
+        total = safe_int(participante.get("total_pagar"), calcular_total(len(seriales)))
         alumno = participante.get("tipo") == "alumno"
         como_ver = (
             f"Para verlas en línea ingresa a {self.panel_url} con tu correo institucional ({participante['correo']})."
             if alumno
             else (
                 f"Para verlas en línea ingresa a {self.panel_url}, elige «Público general» y escribe tu "
-                "cédula y este correo: te enviaremos un código de acceso."
+                "cédula y este correo para entrar."
             )
         )
         text = (

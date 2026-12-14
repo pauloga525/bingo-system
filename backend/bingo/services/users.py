@@ -14,6 +14,13 @@ from ..utils import require_object_id, safe_int
 from .participants import sales_of
 
 
+def _cobrado(participante: dict[str, Any]) -> int:
+    ventas = sales_of(participante)
+    if not ventas:
+        return 0
+    return sum(safe_int(v.get("monto"), calcular_total(len(v.get("tablas") or []))) for v in ventas)
+
+
 class UserService:
     def __init__(self, cols: Collections) -> None:
         self.cols = cols
@@ -38,25 +45,20 @@ class UserService:
         reales, vendido_real = 0, 0
         for p in participantes:
             ventas = sales_of(p)
-            if all(v.get("vendedor") == oid for v in ventas):  # todo lo vendió este usuario
-                reales += len(p.get("tablas") or [])
-                vendido_real += calcular_total(len(p.get("tablas") or []))
-                continue
             propias = [v for v in ventas if v.get("vendedor") == oid]
             reales += sum(len(v.get("tablas") or []) for v in propias)
             vendido_real += sum(safe_int(v.get("monto"), 0) for v in propias)
         used_bd = safe_int(usuario.get("usedTables"), 0)
         diferencia = used_bd - reales
         vendido_bd = usuario.get("total_vendido", 0)
-        desfasados = [p for p in participantes if p.get("total_pagar") != calcular_total(len(p.get("tablas") or []))]
+        # total_pagar debe ser la suma de lo cobrado en sus ventas (cada una con su tarifa).
+        desfasados = [p for p in participantes if p.get("total_pagar") != _cobrado(p)]
 
         corregido = False
         if apply and (diferencia != 0 or vendido_bd != vendido_real or desfasados):
             self.cols.users.update_one({"_id": oid}, {"$set": {"usedTables": reales, "total_vendido": vendido_real}})
             for p in desfasados:
-                self.cols.participants.update_one(
-                    {"_id": p["_id"]}, {"$set": {"total_pagar": calcular_total(len(p.get("tablas") or []))}}
-                )
+                self.cols.participants.update_one({"_id": p["_id"]}, {"$set": {"total_pagar": _cobrado(p)}})
             corregido = True
 
         return {

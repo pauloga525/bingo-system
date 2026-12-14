@@ -1,4 +1,4 @@
-"""Consulta de las tablas propias: estudiante (Google) o comprador externo (código por correo).
+"""Consulta de las tablas propias: estudiante (Google) o comprador externo (cédula + correo).
 
 La antigua consulta pública por cédula se eliminó: dejaba ver las tablas de
 cualquier persona sabiendo su cédula.

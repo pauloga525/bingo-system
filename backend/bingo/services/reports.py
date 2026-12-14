@@ -18,7 +18,7 @@ from collections import Counter
 from typing import Any
 
 from ..db import Collections
-from ..domain.pricing import PROMOCIONES, calcular_total, desglose
+from ..domain.pricing import calcular_total, desglose, leer_clave
 from ..domain.roles import ADMIN_ROL, ANIMADOR_ROL, ETIQUETAS, ROLES, etiquetas, rol_de, roles_de
 from ..utils import safe_int, try_object_id
 from .animators import AnimatorService, course_key, course_label, course_of
@@ -40,11 +40,10 @@ _USER_FIELDS = {
     "entrego_dinero_fecha": 1,
     "monto_entregado": 1,
 }
-_PROMOS = tuple(PROMOCIONES)
 
 
 def _ventas_vacias() -> dict[str, Any]:
-    return {"participantes": 0, "tablas": 0, "monto": 0, "promociones": dict.fromkeys(_PROMOS, 0)}
+    return {"participantes": 0, "tablas": 0, "monto": 0, "promociones": {}}
 
 
 def _sumar(destino: dict[str, Any], tablas: int, monto: int, promos: dict[str, int], nuevo: bool = True) -> None:
@@ -52,7 +51,7 @@ def _sumar(destino: dict[str, Any], tablas: int, monto: int, promos: dict[str, i
     destino["tablas"] += tablas
     destino["monto"] += monto
     for k, n in promos.items():
-        destino["promociones"][k] += n
+        destino["promociones"][k] = destino["promociones"].get(k, 0) + n
 
 
 def _contar_ventas(
@@ -62,6 +61,7 @@ def _contar_ventas(
     por_rol: dict[str, dict[str, Any]],
     ventas_por_usuario: Counter[str],
     por_curso: dict[CursoKey, dict[str, Any]] | None = None,
+    promociones_total: Counter[str] | None = None,
 ) -> dict[str, Any] | None:
     """Suma cada venta del participante a su vendedor y al rol con que se hizo.
 
@@ -76,7 +76,11 @@ def _contar_ventas(
     for venta in sales_of(p, str(registrador.get("rol") or ANIMADOR_ROL)):
         n = len(venta.get("tablas") or [])
         monto = safe_int(venta.get("monto"), calcular_total(n))
-        promos = desglose(n)
+        # Desglose guardado en la venta; las antiguas se vendieron con la tarifa original.
+        guardado = venta.get("promos")
+        promos: dict[str, int] = guardado if isinstance(guardado, dict) else desglose(n)
+        if promociones_total is not None:
+            promociones_total.update(promos)
         uid = str(venta.get("vendedor") or "")
         u = usuarios.get(uid, {})
         rol = str(venta.get("rol") or u.get("rol") or ANIMADOR_ROL)
@@ -95,6 +99,22 @@ def _contar_ventas(
             _sumar(por_curso.setdefault(key, _ventas_vacias()), n, monto, promos, key not in vistos_curso)
             vistos_curso.add(key)
     return u_curso
+
+
+def _promociones(total: Counter[str]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for k in sorted((k for k, n in total.items() if n), key=lambda k: (-leer_clave(k)[0], leer_clave(k)[1])):
+        tablas, precio = leer_clave(k)
+        n = total[k]
+        out[k] = {
+            "tablas": tablas,
+            "precio": precio,
+            "nombre": "Tabla suelta" if tablas == 1 else f"{tablas} por ${precio}",
+            "cantidad": n,
+            "tablas_en_promocion": n * tablas,
+            "monto": n * precio,
+        }
+    return out
 
 
 def _top(counter: Counter[str]) -> str | None:
@@ -201,7 +221,7 @@ class ReportService:
             }
         por_vendedor: dict[str, dict[str, Any]] = {uid: _ventas_vacias() for uid in usuarios}
         por_rol: dict[str, dict[str, Any]] = {rol: _ventas_vacias() for rol in (*ROLES, ADMIN_ROL)}
-        promociones_total: dict[str, int] = dict.fromkeys(_PROMOS, 0)
+        promociones_total: Counter[str] = Counter()
         dinero = 0
 
         tablas_vendidas = 0
@@ -217,14 +237,14 @@ class ReportService:
             num_tablas = len(p.get("tablas") or [])
             # Totales del participante: misma regla de cobro que al registrar.
             tablas_vendidas += num_tablas
-            dinero += calcular_total(num_tablas)
-            for k, n in desglose(num_tablas).items():
-                promociones_total[k] += n
-            ventas_por_grupo[str(p.get("grupoAdetitss") or p.get("grupoAdetiss") or "Sin grupo")] += calcular_total(
-                num_tablas
-            )
+            # Lo cobrado (con la tarifa de cada venta); los antiguos sin total, con la original.
+            pagado = safe_int(p.get("total_pagar"), calcular_total(num_tablas))
+            dinero += pagado
+            ventas_por_grupo[str(p.get("grupoAdetitss") or p.get("grupoAdetiss") or "Sin grupo")] += pagado
 
-            u_curso = _contar_ventas(p, usuarios, por_vendedor, por_rol, ventas_por_usuario, ventas_curso)
+            u_curso = _contar_ventas(
+                p, usuarios, por_vendedor, por_rol, ventas_por_usuario, ventas_curso, promociones_total
+            )
             if u_curso is None:
                 continue  # venta externa de un rol sin curso: no cuenta para cursos
             u = u_curso
@@ -288,15 +308,8 @@ class ReportService:
             # Ventas reales (dinero con las promociones aplicadas).
             "tablas_vendidas": tablas_vendidas,
             "dinero_recaudado": dinero,
-            "promociones": {
-                k: {
-                    **PROMOCIONES[k],
-                    "cantidad": n,
-                    "tablas_en_promocion": n * PROMOCIONES[k]["tablas"],
-                    "monto": n * PROMOCIONES[k]["precio"],
-                }
-                for k, n in promociones_total.items()
-            },
+            # Clave "{tablas}x{precio}" (p. ej. "5x10"; "1x3" = tabla suelta). JSON no conserva el orden.
+            "promociones": _promociones(promociones_total),
             "ventas_por_rol": roles,
             "ventas_por_vendedor": vendedores,
             "total_tablas": total_tablas,

@@ -1,8 +1,7 @@
-"""Acceso del público externo con cédula + correo + código por correo."""
+"""Acceso del público externo con la cédula y el correo de su compra."""
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
 from typing import Any
 
@@ -11,7 +10,7 @@ from flask.testing import FlaskClient
 from itsdangerous import URLSafeTimedSerializer
 
 from bingo.db import Collections
-from bingo.services.external_access import MAX_ATTEMPTS, ExternalAccess, utc_now
+from bingo.services.external_access import MAX_FAILS, WINDOW_MINUTES, ExternalAccess, utc_now
 from bingo.services.mailer import MemoryMailer
 
 from .conftest import Seed, logout, register
@@ -33,27 +32,14 @@ def compra(client: FlaskClient, seed: Seed, mailer: MemoryMailer) -> FlaskClient
     return client
 
 
-def _codigo(mailer: MemoryMailer) -> str:
-    m = re.search(r"\b(\d{6})\b", mailer.sent[-1].text)
-    assert m
-    return m.group(1)
+def _ingresar(client: FlaskClient, cedula: str, correo: str) -> Any:
+    return client.post("/api/auth/externo/ingresar", json={"cedula": cedula, "correo": correo})
 
 
-def test_externo_recibe_codigo_y_ve_solo_sus_tablas(compra: FlaskClient, mailer: MemoryMailer) -> None:
-    resp = compra.post("/api/auth/externo/codigo", json={"cedula": CEDULA, "correo": CORREO.upper()})
-    assert resp.status_code == 200 and "Si los datos coinciden" in resp.json["message"]
-    assert mailer.sent[-1].to == CORREO and "Código de acceso" in mailer.sent[-1].subject
-    codigo = _codigo(mailer)
-
-    malo = "000000" if codigo != "000000" else "111111"
-    assert (
-        compra.post(
-            "/api/auth/externo/verificar", json={"cedula": CEDULA, "correo": CORREO, "codigo": malo}
-        ).status_code
-        == 400
-    )
-    resp = compra.post("/api/auth/externo/verificar", json={"cedula": CEDULA, "correo": CORREO, "codigo": codigo})
+def test_externo_entra_con_cedula_y_correo_y_ve_solo_sus_tablas(compra: FlaskClient, mailer: MemoryMailer) -> None:
+    resp = _ingresar(compra, CEDULA, f"  {CORREO.upper()} ")
     assert resp.status_code == 200, resp.json
+    assert mailer.sent == []  # ya no se envía ningún código
     assert resp.json["usuario"]["rol"] == "externo" and resp.json["usuario"]["nombres"] == "Juan Pérez"
     compra.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {resp.json['token']}"
 
@@ -64,55 +50,47 @@ def test_externo_recibe_codigo_y_ve_solo_sus_tablas(compra: FlaskClient, mailer:
     # Nada más de la API: ni participantes ni tablas de otros.
     for url in ("/api/participantes", "/api/tablas", "/api/participante/cedula/0912345678", "/api/cola-tablas"):
         assert compra.get(url).status_code == 403, url
-    # El código ya no sirve una segunda vez.
-    again = {"cedula": CEDULA, "correo": CORREO, "codigo": codigo}
-    assert compra.post("/api/auth/externo/verificar", json=again).status_code == 400
-
-
-def test_datos_que_no_coinciden_no_revelan_nada(compra: FlaskClient, mailer: MemoryMailer, cols: Collections) -> None:
-    for body in ({"cedula": CEDULA, "correo": "otro@correo.com"}, {"cedula": "0999999999", "correo": CORREO}):
-        resp = compra.post("/api/auth/externo/codigo", json=body)
-        assert resp.status_code == 200 and "Si los datos coinciden" in resp.json["message"]
-    assert mailer.sent == []  # no se envía nada
-    assert (
-        compra.post(
-            "/api/auth/externo/verificar", json={"cedula": CEDULA, "correo": "otro@correo.com", "codigo": "123456"}
-        ).status_code
-        == 400
+    # Los endpoints del código por correo ya no existen.
+    assert compra.post("/api/auth/externo/codigo", json={"cedula": CEDULA, "correo": CORREO}).status_code in (
+        401,
+        403,
+        404,
     )
-    assert compra.post("/api/auth/externo/codigo", json={"cedula": "abc", "correo": CORREO}).status_code == 400
-    assert compra.post("/api/auth/externo/codigo", json={"cedula": CEDULA, "correo": "x"}).status_code == 400
 
 
-def test_limites_de_envio_e_intentos(compra: FlaskClient, cols: Collections, mailer: MemoryMailer) -> None:
-    acceso = ExternalAccess(cols, "s", mailer, run_async=False)
-    t0 = utc_now()  # hora real: el índice TTL borra los códigos vencidos
-    acceso.request_code(CEDULA, CORREO, now=t0)
-    with pytest.raises(Exception, match="Espera un minuto"):
-        acceso.request_code(CEDULA, CORREO, now=t0 + timedelta(seconds=30))
-    for i in range(1, 5):
-        acceso.request_code(CEDULA, CORREO, now=t0 + timedelta(minutes=2 * i))
-    with pytest.raises(Exception, match="una hora"):
-        acceso.request_code(CEDULA, CORREO, now=t0 + timedelta(minutes=11))
+def test_datos_que_no_coinciden_dan_el_mismo_error(compra: FlaskClient) -> None:
+    mensajes = set()
+    for cedula, correo in ((CEDULA, "otro@correo.com"), ("0999999999", CORREO)):
+        resp = _ingresar(compra, cedula, correo)
+        assert resp.status_code == 400
+        mensajes.add(resp.json["message"])
+    assert len(mensajes) == 1 and "no coinciden" in mensajes.pop()  # no revela cuál dato falló
+    assert _ingresar(compra, "abc", CORREO).status_code == 400
+    assert _ingresar(compra, CEDULA, "x").status_code == 400
 
-    ahora = t0 + timedelta(minutes=9)
-    for _ in range(MAX_ATTEMPTS):
-        with pytest.raises(Exception, match="incorrecto"):
-            acceso.verify(CEDULA, CORREO, "abcdef", now=ahora)
+
+def test_limite_de_intentos_fallidos(compra: FlaskClient, cols: Collections) -> None:
+    acceso = ExternalAccess(cols)
+    t0 = utc_now()  # hora real: el índice TTL borra los fallos vencidos
+    for i in range(MAX_FAILS):
+        with pytest.raises(Exception, match="no coinciden"):
+            acceso.login(CEDULA, f"intento{i}@correo.com", now=t0)
+    # Bloqueado incluso con los datos correctos, y también por la API.
     with pytest.raises(Exception, match="Demasiados intentos"):
-        acceso.verify(CEDULA, CORREO, _codigo(mailer), now=ahora)
-    # Vencido a los 10 minutos.
-    with pytest.raises(Exception, match="venció"):
-        acceso.verify(CEDULA, CORREO, _codigo(mailer), now=t0 + timedelta(minutes=30))
-    resp = compra.post("/api/auth/externo/codigo", json={"cedula": CEDULA, "correo": CORREO})
-    assert resp.status_code in (200, 429)
+        acceso.login(CEDULA, CORREO, now=t0 + timedelta(minutes=1))
+    assert _ingresar(compra, CEDULA, CORREO).status_code == 429
+    # Pasada la ventana vuelve a poder entrar y se limpian sus fallos.
+    assert acceso.login(CEDULA, CORREO, now=t0 + timedelta(minutes=WINDOW_MINUTES + 1))["cedula"] == CEDULA
+    # Muchos fallos con un mismo correo también bloquean (aunque cambie la cédula).
+    for i in range(MAX_FAILS):
+        with pytest.raises(Exception, match="no coinciden"):
+            acceso.login(f"09000000{i:02d}", "adivino@correo.com", now=t0)
+    with pytest.raises(Exception, match="Demasiados intentos"):
+        acceso.login("0911111111", "adivino@correo.com", now=t0)
 
 
-def test_sesion_externa_vence_y_se_revoca(compra: FlaskClient, cols: Collections, mailer: MemoryMailer) -> None:
-    compra.post("/api/auth/externo/codigo", json={"cedula": CEDULA, "correo": CORREO})
-    token = compra.post(
-        "/api/auth/externo/verificar", json={"cedula": CEDULA, "correo": CORREO, "codigo": _codigo(mailer)}
-    ).json["token"]
+def test_sesion_externa_vence_y_se_revoca(compra: FlaskClient, cols: Collections) -> None:
+    token = _ingresar(compra, CEDULA, CORREO).json["token"]
     compra.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {token}"
     assert compra.get("/api/mis-tablas").status_code == 200
     # Token de hace 3 horas (dentro de la sesión del personal, fuera de la del externo).

@@ -8,7 +8,8 @@ import { firstValueFrom } from 'rxjs';
 import { errorMessage, isConflict } from '../core/http';
 import { conMensaje } from '../core/loading';
 import { Cargo, SessionService } from '../core/session';
-import { calcularTotal, textoPromociones } from '../core/tablas';
+import { calcularTotal, cobroAdicional, textoPromociones } from '../core/tablas';
+import { TarifaService } from '../core/tarifa';
 import { RolVenta } from '../shared/rol-venta';
 import { VentaParticipante } from './add-user';
 
@@ -91,6 +92,7 @@ export class AddCarton implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly session = inject(SessionService);
+  private readonly tarifas = inject(TarifaService);
   protected readonly ArrowLeftIcon = ArrowLeft;
   protected readonly SaveIcon = Save;
 
@@ -105,23 +107,31 @@ export class AddCarton implements OnInit {
   protected readonly rolVenta = signal('');
   /** Si no le vendió antes (alumno de otro curso), solo puede usar sus roles sin curso. */
   protected readonly permitidos = signal<Cargo[] | null>(null);
-  protected readonly pagadoAntes = computed(() => calcularTotal(this.actuales()));
-  protected readonly totalNuevo = computed(() => calcularTotal(this.actuales() + this.cantidad()));
+  /** Lo que ya pagó (total_pagar del servidor; los antiguos sin él, con la tarifa vigente). */
+  private readonly pagado = signal<number | null>(null);
+  protected readonly pagadoAntes = computed(
+    () => this.pagado() ?? calcularTotal(this.actuales(), this.tarifas.tarifa()),
+  );
   /** Lo que se cobra ahora: la diferencia, igual que el servidor. */
-  protected readonly total = computed(() => this.totalNuevo() - this.pagadoAntes());
+  protected readonly total = computed(() =>
+    cobroAdicional(this.pagadoAntes(), this.actuales(), this.cantidad(), this.tarifas.tarifa()),
+  );
+  protected readonly totalNuevo = computed(() => this.pagadoAntes() + this.total());
   protected readonly promociones = computed(() =>
-    textoPromociones(this.actuales() + this.cantidad()),
+    textoPromociones(this.actuales() + this.cantidad(), this.tarifas.tarifa()),
   );
 
   async ngOnInit(): Promise<void> {
+    void this.tarifas.cargar();
     try {
       const resp = await firstValueFrom(
-        this.http.get<{ participante?: { tablas?: unknown[]; ventas?: VentaParticipante[] } }>(
-          `/api/participante/${this.userId()}`,
-        ),
+        this.http.get<{
+          participante?: { tablas?: unknown[]; ventas?: VentaParticipante[]; total_pagar?: number };
+        }>(`/api/participante/${this.userId()}`),
       );
       const p = resp.participante;
       this.actuales.set(p?.tablas?.length || 0);
+      this.pagado.set(typeof p?.total_pagar === 'number' ? p.total_pagar : null);
       const id = this.session.user()?.id;
       const propio = (p?.ventas || []).some((v) => v.vendedor === id);
       this.permitidos.set(

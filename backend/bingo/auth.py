@@ -42,7 +42,7 @@ from .services.students import StudentService
 logger = logging.getLogger(__name__)
 
 ADMIN, ANIMADOR, ESTUDIANTE, EXTERNO = "admin", "animador", "estudiante", "externo"
-# Sesión del público externo (cédula + correo + código): corta y de solo lectura.
+# Sesión del público externo (cédula + correo de la compra): corta y de solo lectura.
 EXTERNO_HOURS = 2
 _SALT = "bingo-session"
 _VERIFIER_KEY = "google_verifier"
@@ -51,9 +51,7 @@ _REGISTRATION_KEY = "registration_serializer"
 REGISTRATION_MINUTES = 30
 
 # Endpoints de /api accesibles sin sesión.
-PUBLIC_ENDPOINTS = frozenset(
-    {"auth.google_login", "auth.auth_config", "auth.registro", "auth.externo_codigo", "auth.externo_verificar"}
-)
+PUBLIC_ENDPOINTS = frozenset({"auth.google_login", "auth.auth_config", "auth.registro", "auth.externo_ingresar"})
 # Únicos endpoints permitidos a estudiantes y al público externo: ver sus propias tablas.
 STUDENT_ENDPOINTS = frozenset({"auth.me", "consulta.mis_tablas"})
 # Campos con los que el cliente indica "quién" hace la operación.

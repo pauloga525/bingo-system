@@ -33,8 +33,8 @@ from tests.conftest import Seed, login_as
 def test_promociones(n: int, total: int, promos: tuple[int, int, int]) -> None:
     d = desglose(n)
     assert calcular_total(n) == total
-    assert (d["paquete_5"], d["paquete_2"], d["suelta"]) == promos
-    assert d["paquete_5"] * 10 + d["paquete_2"] * 5 + d["suelta"] * 3 == total
+    assert (d.get("5x10", 0), d.get("2x5", 0), d.get("1x3", 0)) == promos
+    assert d.get("5x10", 0) * 10 + d.get("2x5", 0) * 5 + d.get("1x3", 0) * 3 == total
 
 
 def test_roles_helpers() -> None:
@@ -197,9 +197,10 @@ def test_reportes_por_rol_vendedor_y_promociones(admin: FlaskClient, cols: Colle
     rep = admin.get("/api/reportes").json["reportes"]
     assert rep["tablas_vendidas"] == 8 and rep["dinero_recaudado"] == 18
     promos = rep["promociones"]
-    assert promos["paquete_5"]["cantidad"] == 1 and promos["paquete_5"]["monto"] == 10
-    assert promos["paquete_2"]["cantidad"] == 1 and promos["paquete_2"]["tablas_en_promocion"] == 2
-    assert promos["suelta"]["cantidad"] == 1 and promos["suelta"]["precio"] == 3
+    assert promos["5x10"]["cantidad"] == 1 and promos["5x10"]["monto"] == 10
+    assert promos["2x5"]["cantidad"] == 1 and promos["2x5"]["tablas_en_promocion"] == 2
+    assert promos["1x3"]["cantidad"] == 1 and promos["1x3"]["precio"] == 3
+    assert promos["1x3"]["nombre"] == "Tabla suelta" and promos["5x10"]["nombre"] == "5 por $10"
 
     roles = {r["rol"]: r for r in rep["ventas_por_rol"]}
     assert set(roles) == {"animador", "secretaria", "financiero", "parroquia", "oratorio", "tecniclub", "admin"}
@@ -209,8 +210,8 @@ def test_reportes_por_rol_vendedor_y_promociones(admin: FlaskClient, cols: Colle
 
     vendedores = {v["usuario"]: v for v in rep["ventas_por_vendedor"]}
     assert vendedores["ANA"]["tablas"] == 7 and vendedores["ANA"]["monto"] == 15
-    assert vendedores["ANA"]["promociones"] == {"paquete_5": 1, "paquete_2": 1, "suelta": 0}
-    assert vendedores["BETO"]["promociones"]["suelta"] == 1
+    assert vendedores["ANA"]["promociones"] == {"5x10": 1, "2x5": 1}
+    assert vendedores["BETO"]["promociones"]["1x3"] == 1
     # Los vendedores sin ventas también aparecen.
     sin_ventas = next(v for v in rep["ventas_por_vendedor"] if v["id"] == secre["usuario_id"])
     assert sin_ventas["tablas"] == 0 and sin_ventas["rol_nombre"] == "Secretaría"

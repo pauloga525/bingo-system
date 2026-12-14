@@ -32,12 +32,14 @@ class Collections:
     participants: Collection[Doc]
     users: Collection[Doc]
     animators: Collection[Doc]
-    # Códigos de acceso del público externo (vencen solos con un índice TTL).
+    # Intentos fallidos de acceso del público externo (vencen solos con un índice TTL).
     codes: Collection[Doc]
     # Correos que intentaron entrar al panel sin estar autorizados.
     access_log: Collection[Doc]
     # Ajustes generales (p. ej. bloqueo de ventas de animadores).
     config: Collection[Doc]
+    # Promociones de compra ("5 tablas por $10"), gestionadas por el administrador.
+    promotions: Collection[Doc]
 
     @classmethod
     def from_client(cls, client: MongoClient[Doc], db_name: str) -> Collections:
@@ -55,6 +57,7 @@ class Collections:
             codes=db["CodigosAcceso"],
             access_log=db["IntentosAcceso"],
             config=db["Configuracion"],
+            promotions=db["Promociones"],
         )
 
 
@@ -94,6 +97,7 @@ _INDEXES: tuple[tuple[str, list[tuple[str, int]], dict[str, Any]], ...] = (
     ("codes", [("expira", ASCENDING)], {"expireAfterSeconds": 0, "name": "vence"}),
     ("codes", [("cedula", ASCENDING), ("correo", ASCENDING)], {"name": "cedula_correo"}),
     ("access_log", [("correo", ASCENDING)], {"unique": True, "name": "correo"}),
+    ("promotions", [("tablas", ASCENDING)], {"unique": True, "name": "tablas_unica"}),
 )
 
 

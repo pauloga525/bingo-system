@@ -25,7 +25,7 @@ from ..domain.roles import ANIMADOR_ROL, ETIQUETAS, VEN_REPORTES, etiquetas, tip
 from ..errors import Forbidden
 from ..services.animators import AnimatorService
 from ..services.entregas import motivo_cierre
-from ..services.external_access import GENERIC, ExternalAccess
+from ..services.external_access import ExternalAccess
 from ..services.students import StudentService, full_name
 from ..utils import json_body
 
@@ -176,26 +176,11 @@ def registro() -> Response:
     return _session(resolve_identity(get_db(), _settings(), email), "Registro completado")
 
 
-def _external() -> ExternalAccess:
-    s = _settings()
-    return ExternalAccess(
-        get_db(), str(current_app.secret_key), current_app.extensions["mailer"], run_async=s.mail_async
-    )
-
-
-@bp.post("/externo/codigo")
-def externo_codigo() -> Response:
-    """Público externo: envía un código al correo si la cédula y el correo coinciden con una compra."""
+@bp.post("/externo/ingresar")
+def externo_ingresar() -> Response:
+    """Público externo: con la cédula y el correo de su compra entra a ver sus tablas (2 horas)."""
     data = json_body()
-    _external().request_code(data.get("cedula"), data.get("correo"))
-    return jsonify({"success": True, "message": GENERIC})
-
-
-@bp.post("/externo/verificar")
-def externo_verificar() -> Response:
-    """Público externo: con el código correcto entrega una sesión de solo lectura (2 horas)."""
-    data = json_body()
-    compra = _external().verify(data.get("cedula"), data.get("correo"), data.get("codigo"))
+    compra = ExternalAccess(get_db()).login(data.get("cedula"), data.get("correo"))
     identity = Identity(EXTERNO, str(compra["correo"]), cedula=str(compra["cedula"]))
     return _session(identity, "Acceso concedido")
 

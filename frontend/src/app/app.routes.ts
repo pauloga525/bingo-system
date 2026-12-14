@@ -70,6 +70,11 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/animadores-admin').then((m) => m.AnimadoresAdmin),
       },
       {
+        path: 'promociones',
+        canActivate: [roleGuard(ADMIN)],
+        loadComponent: () => import('./pages/promociones-admin').then((m) => m.PromocionesAdmin),
+      },
+      {
         path: 'estudiantes',
         canActivate: [roleGuard(ADMIN)],
         loadComponent: () => import('./pages/estudiantes-admin').then((m) => m.EstudiantesAdmin),

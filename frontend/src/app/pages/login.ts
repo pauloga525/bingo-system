@@ -1,4 +1,4 @@
-// Inicio de sesión: estudiantes y personal UETS con Google; público general con cédula + correo + código.
+// Inicio de sesión: estudiantes y personal UETS con Google; público general con cédula + correo de la compra.
 import { HttpClient } from '@angular/common/http';
 import {
   AfterViewInit,
@@ -141,7 +141,7 @@ interface RegistroPendiente {
                 Entrar como {{ u.rol }}
               </button>
             }
-            <!-- Comprador externo de la demo: el backend de demo da la sesión sin pedir el código. -->
+            <!-- Comprador externo de la demo: acceso directo de la demo local. -->
             <button
               type="button"
               (click)="entrarExternoDemo()"
@@ -181,7 +181,7 @@ export class Login implements AfterViewInit, OnDestroy {
 
   private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
   protected readonly expirada = !!this.query.get('expirada');
-  /** 'uets' = Google (estudiantes y personal); 'externo' = cédula + correo + código. */
+  /** 'uets' = Google (estudiantes y personal); 'externo' = cédula + correo de la compra. */
   protected readonly modo = signal<'uets' | 'externo'>(
     this.query.get('externo') ? 'externo' : 'uets',
   );
@@ -238,7 +238,7 @@ export class Login implements AfterViewInit, OnDestroy {
     this.destroyed = true;
   }
 
-  /** Solo desarrollo: sesión del comprador externo de la demo local (el sistema real pide el código). */
+  /** Solo desarrollo: sesión del comprador externo de la demo local (el sistema real pide cédula y correo). */
   protected async entrarExternoDemo(): Promise<void> {
     this.error.set('');
     try {

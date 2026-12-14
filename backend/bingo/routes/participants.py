@@ -15,6 +15,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, send_file
 from ..auth import current_identity
 from ..config import Settings
 from ..db import Doc, get_db
+from ..domain.pricing import calcular_total
 from ..domain.roles import ETIQUETAS
 from ..errors import ApiError, Forbidden
 from ..services.notifications import TablesMailer
@@ -140,6 +141,8 @@ def participante_por_cedula(cedula: str) -> Response:
         "puede_agregar": _attend(p),
         "ventas": _sellers_of(p),
         "tablas": [table_summary(t) for t in svc.tables_of(p)],
+        # Lo que ya pagó: al agregar tablas se cobra la diferencia.
+        "total_pagar": safe_int(p.get("total_pagar"), calcular_total(len(p.get("tablas") or []))),
     }
     return jsonify({"success": True, "participante": info})
 

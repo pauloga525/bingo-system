@@ -107,6 +107,7 @@ export class AdminLayout {
     ...(this.session.isAdmin()
       ? [
           { path: '/admin/animadores', label: 'Vendedores' },
+          { path: '/admin/promociones', label: 'Promociones' },
           { path: '/admin/estudiantes', label: 'Estudiantes' },
           { path: '/admin/mantenimiento', label: 'Mantenimiento' },
         ]

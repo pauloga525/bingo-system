@@ -38,16 +38,16 @@ import { firstValueFrom } from 'rxjs';
 
 import { errorMessage } from '../core/http';
 import { SessionService } from '../core/session';
+import { leerClave } from '../core/tablas';
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Title, Tooltip, Legend);
-
-type PromoKey = 'paquete_5' | 'paquete_2' | 'suelta';
 
 interface Ventas {
   participantes: number;
   tablas: number;
   monto: number;
-  promociones: Record<PromoKey, number>;
+  /** Clave "{tablas}x{precio}" (ej. "5x10"; "1x3" = suelta) → cantidad. */
+  promociones: Record<string, number>;
 }
 
 interface VentaRol extends Ventas {
@@ -84,6 +84,7 @@ interface VentaCurso extends Ventas {
 }
 
 interface Promocion {
+  nombre: string;
   tablas: number;
   precio: number;
   cantidad: number;
@@ -94,7 +95,7 @@ interface Promocion {
 interface Reportes {
   tablas_vendidas: number;
   dinero_recaudado: number;
-  promociones: Record<PromoKey, Promocion>;
+  promociones: Record<string, Promocion>;
   ventas_por_rol: VentaRol[];
   ventas_por_vendedor: VentaVendedor[];
   ventas_por_curso?: VentaCurso[];
@@ -167,7 +168,8 @@ function cursoTarjeta(c?: VentaCurso | null): string {
         <div class="bg-white dark:bg-gray-900 p-6 rounded-lg border shadow-sm mb-10">
           <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-1">Promociones vendidas</h2>
           <p class="text-sm text-gray-500 mb-4">
-            Por participante: paquetes de 5 por $10, luego pares por $5 y la suelta a $3.
+            Cada venta con las promociones vigentes cuando se hizo (las administra el administrador
+            en Promociones).
           </p>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             @for (p of promos(); track p.key) {
@@ -189,7 +191,7 @@ function cursoTarjeta(c?: VentaCurso | null): string {
             <table class="min-w-full text-sm">
               <thead class="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">
                 <tr>
-                  @for (h of headersRol; track $index) {
+                  @for (h of headersRol(); track $index) {
                     <th class="px-3 py-2" [class]="$index ? 'text-right' : 'text-left'">
                       {{ h }}
                     </th>
@@ -204,9 +206,9 @@ function cursoTarjeta(c?: VentaCurso | null): string {
                     <td class="px-3 py-2 text-right">{{ r.participantes }}</td>
                     <td class="px-3 py-2 text-right font-semibold">{{ r.tablas }}</td>
                     <td class="px-3 py-2 text-right">\${{ r.monto }}</td>
-                    <td class="px-3 py-2 text-right">{{ r.promociones.paquete_5 }}</td>
-                    <td class="px-3 py-2 text-right">{{ r.promociones.paquete_2 }}</td>
-                    <td class="px-3 py-2 text-right">{{ r.promociones.suelta }}</td>
+                    @for (k of clavesPromo(); track k) {
+                      <td class="px-3 py-2 text-right">{{ r.promociones[k] || 0 }}</td>
+                    }
                   </tr>
                 }
               </tbody>
@@ -341,7 +343,7 @@ function cursoTarjeta(c?: VentaCurso | null): string {
                 class="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 sticky top-0"
               >
                 <tr>
-                  @for (h of headersVendedor; track $index) {
+                  @for (h of headersVendedor(); track $index) {
                     <th
                       class="px-3 py-2"
                       [class]="
@@ -385,14 +387,14 @@ function cursoTarjeta(c?: VentaCurso | null): string {
                     <td class="px-3 py-2 text-right">{{ v.participantes }}</td>
                     <td class="px-3 py-2 text-right font-semibold">{{ v.tablas }}</td>
                     <td class="px-3 py-2 text-right">\${{ v.monto }}</td>
-                    <td class="px-3 py-2 text-right">{{ v.promociones.paquete_5 }}</td>
-                    <td class="px-3 py-2 text-right">{{ v.promociones.paquete_2 }}</td>
-                    <td class="px-3 py-2 text-right">{{ v.promociones.suelta }}</td>
+                    @for (k of clavesPromo(); track k) {
+                      <td class="px-3 py-2 text-right">{{ v.promociones[k] || 0 }}</td>
+                    }
                   </tr>
                 } @empty {
                   <tr>
                     <td
-                      [attr.colspan]="headersVendedor.length"
+                      [attr.colspan]="headersVendedor().length"
                       class="px-3 py-4 text-center text-gray-500"
                     >
                       No hay vendedores para mostrar.
@@ -506,16 +508,26 @@ export class Reports implements OnInit {
   protected readonly buscar = signal('');
   protected readonly rolFiltro = signal('');
   protected readonly soloConVentas = signal(false);
-  protected readonly headersRol = [
+  /** Promociones vendidas (con el precio de cada venta), de la más grande a la suelta. */
+  protected readonly clavesPromo = computed(() =>
+    Object.entries(this.reportes()?.promociones || {})
+      .sort(([, a], [, b]) => b.tablas - a.tablas || a.precio - b.precio)
+      .map(([k]) => k),
+  );
+  private readonly titulosPromo = computed(() =>
+    this.clavesPromo().map((k) => {
+      const { tablas, precio } = leerClave(k);
+      return tablas === 1 ? `Suelta $${precio}` : `${tablas} por $${precio}`;
+    }),
+  );
+  protected readonly headersRol = computed(() => [
     'Rol',
     'Vendedores',
     'Participantes',
     'Tablas',
     'Dinero',
-    '5 por $10',
-    '2 por $5',
-    '1 por $3',
-  ];
+    ...this.titulosPromo(),
+  ]);
   protected readonly buscarCurso = signal('');
   protected readonly headersCurso = [
     '#',
@@ -526,7 +538,7 @@ export class Reports implements OnInit {
     'Tablas',
     'Dinero',
   ];
-  protected readonly headersVendedor = [
+  protected readonly headersVendedor = computed(() => [
     'Vendedor',
     'Entregó dinero',
     'Rol',
@@ -534,18 +546,19 @@ export class Reports implements OnInit {
     'Participantes',
     'Tablas',
     'Dinero',
-    '5 por $10',
-    '2 por $5',
-    '1 por $3',
-  ];
+    ...this.titulosPromo(),
+  ]);
   protected readonly promos = computed(() => {
     const p = this.reportes()?.promociones;
     if (!p) return [];
-    return [
-      { key: 'paquete_5', titulo: 'Paquetes 5 tablas por $10', ...p.paquete_5 },
-      { key: 'paquete_2', titulo: 'Paquetes 2 tablas por $5', ...p.paquete_2 },
-      { key: 'suelta', titulo: 'Tablas sueltas a $3', ...p.suelta },
-    ];
+    return this.clavesPromo().map((key) => ({
+      key,
+      ...p[key],
+      titulo:
+        p[key].tablas === 1
+          ? `Tablas sueltas a $${p[key].precio}`
+          : `Paquetes ${p[key].tablas} tablas por $${p[key].precio}`,
+    }));
   });
   protected readonly vendedores = computed(() => {
     const q = this.buscar().trim().toLowerCase();
@@ -653,8 +666,9 @@ export class Reports implements OnInit {
       {
         icon: Tag,
         title: 'Promociones vendidas',
-        value:
-          (r.promociones?.paquete_5?.cantidad || 0) + (r.promociones?.paquete_2?.cantidad || 0),
+        value: Object.values(r.promociones || {})
+          .filter((p) => p.tablas > 1)
+          .reduce((acc, p) => acc + p.cantidad, 0),
         bg: 'bg-indigo-100',
         fg: 'text-indigo-600',
       },
