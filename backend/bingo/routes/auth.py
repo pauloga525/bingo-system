@@ -24,7 +24,7 @@ from ..db import get_db
 from ..domain.roles import ANIMADOR_ROL, ETIQUETAS, VEN_REPORTES, etiquetas, tipos_venta
 from ..errors import Forbidden
 from ..services.animators import AnimatorService
-from ..services.entregas import ventas_cerradas
+from ..services.entregas import motivo_cierre
 from ..services.external_access import GENERIC, ExternalAccess
 from ..services.students import StudentService, full_name
 from ..utils import json_body
@@ -77,7 +77,7 @@ def _profile(identity: Identity) -> dict[str, Any]:
         "tipos_venta": tipos_venta(list(cargos)),
         "ve_reportes": identity.is_admin or bool(VEN_REPORTES.intersection(cargos)),
         # Ya entregó el dinero a Financiero: puede ver sus ventas pero no vender más.
-        "ventas_cerradas": ventas_cerradas(user),
+        "ventas_cerradas": motivo_cierre(get_db(), user) is not None,
         "id": identity.user_id,
         "usuario": user.get("usuario"),
         "nombres": user.get("nombres_completos"),

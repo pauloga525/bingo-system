@@ -40,11 +40,16 @@ interface Cola {
   siguiente: string | null;
   /** El vendedor ya entregó el dinero a Financiero: no puede vender más. */
   ventas_cerradas?: boolean;
+  /** Mensaje del servidor con el motivo del cierre. */
+  motivo_cierre?: string | null;
 }
 
-/** Aviso para el vendedor que ya entregó el dinero (también en Cartones del participante). */
-export const AVISO_VENTAS_CERRADAS =
-  'Ya entregaste el dinero de tus ventas a Financiero. Puedes ver tus participantes y sus tablas, pero ya no puedes registrar participantes ni agregar tablas.';
+/** Aviso para el vendedor que no puede vender (también en Cartones del participante). */
+export const avisoVentasCerradas = (motivo?: string | null): string =>
+  (motivo?.includes('administrador')
+    ? 'El administrador cerró las ventas de los animadores.'
+    : 'Ya entregaste el dinero de tus ventas a Financiero.') +
+  ' Puedes ver tus participantes y sus tablas, pero ya no puedes registrar participantes ni agregar tablas.';
 
 interface PorUsuarioResponse {
   success: boolean;
@@ -104,7 +109,7 @@ const TH = 'px-6 py-3 text-left text-xs font-semibold uppercase text-gray-500 da
           <div
             class="mb-6 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200 px-4 py-3 rounded-lg"
           >
-            {{ avisoCerradas }}
+            {{ aviso(cola()?.motivo_cierre) }}
           </div>
         }
 
@@ -227,7 +232,7 @@ export class UserList implements OnInit {
   protected readonly usuarioDoc = signal<UsuarioDoc | null>(null);
   protected readonly search = signal('');
   protected readonly cola = signal<Cola | null>(null);
-  protected readonly avisoCerradas = AVISO_VENTAS_CERRADAS;
+  protected readonly aviso = avisoVentasCerradas;
   protected readonly loading = signal(true);
   protected readonly error = signal('');
 
@@ -288,7 +293,7 @@ export class UserList implements OnInit {
   protected async anadir(): Promise<void> {
     await this.cargar();
     if (this.cola()?.ventas_cerradas) {
-      alert(AVISO_VENTAS_CERRADAS);
+      alert(avisoVentasCerradas(this.cola()?.motivo_cierre));
       return;
     }
     if (!this.cola()?.disponibles) {

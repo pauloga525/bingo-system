@@ -33,6 +33,7 @@ from ..db import Collections, Doc
 from ..domain.roles import ANIMADOR_ROL, clean_roles, etiquetas, roles_de
 from ..errors import ApiError, Conflict, NotFound
 from ..utils import require_object_id, safe_int, set_or_unset
+from .entregas import estado_ventas
 
 ANIMADOR = 1
 COURSE_FIELDS = ("curso", "especialidad", "nivel", "paralelo")
@@ -205,6 +206,8 @@ class AnimatorService:
             "usuario_id": str(user["_id"]) if user else None,
             "usuario": user.get("usuario") if user else None,
             "ventas": _sales(user),
+            # Si puede vender: entrega a Financiero y bloqueo general del administrador.
+            **estado_ventas(self.cols, user),
         }
 
     def linked_user(self, doc: Doc) -> Doc | None:

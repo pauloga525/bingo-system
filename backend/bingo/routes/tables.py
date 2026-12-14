@@ -6,7 +6,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from ..auth import current_identity, require_reports
 from ..db import get_db
-from ..services.entregas import marcar_entrega, ventas_cerradas
+from ..services.entregas import marcar_entrega, motivo_cierre
 from ..services.queue import TableQueue
 from ..services.reports import ReportService
 from ..services.tables import PeopleService, TableService
@@ -56,9 +56,12 @@ def obtener_tablas_consecutivas() -> Response:
 def cola_tablas() -> Response:
     """Estado de la cola de venta: total, vendidas, disponibles y próxima tabla."""
     identity = current_identity()
-    # ventas_cerradas: el vendedor ya entregó el dinero y el panel oculta "Añadir".
+    # ventas_cerradas: el vendedor no puede vender (entregó el dinero o bloqueo del admin)
+    # y el panel oculta "Añadir"; motivo_cierre es el aviso que se le muestra.
+    cols = get_db()
+    motivo = motivo_cierre(cols, identity.user)
     return jsonify(
-        {"success": True, **TableQueue(get_db()).status(), "ventas_cerradas": ventas_cerradas(identity.user)}
+        {"success": True, **TableQueue(cols).status(), "ventas_cerradas": motivo is not None, "motivo_cierre": motivo}
     )
 
 

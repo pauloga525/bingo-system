@@ -68,6 +68,9 @@ interface VentaVendedor extends Ventas {
   /** Ya entregó el dinero a Financiero: sus ventas quedan cerradas. */
   entrego_dinero?: boolean;
   entrego_dinero_fecha?: string | null;
+  monto_entregado?: number;
+  /** Vendido después de su última entrega (lo habilitaron de nuevo): falta cobrarlo. */
+  adicional_pendiente?: number;
 }
 
 interface VentaCurso extends Ventas {
@@ -368,6 +371,14 @@ function cursoTarjeta(c?: VentaCurso | null): string {
                         [attr.aria-label]="'Entregó el dinero: ' + v.nombre"
                         (change)="marcarEntrega(v, $any($event.target))"
                       />
+                      @if (v.adicional_pendiente) {
+                        <div
+                          class="text-xs text-amber-700 dark:text-amber-300 whitespace-nowrap"
+                          [title]="'Ya entregó $' + (v.monto_entregado || 0)"
+                        >
+                          Adicional: \${{ v.adicional_pendiente }}
+                        </div>
+                      }
                     </td>
                     <td class="px-3 py-2">{{ v.rol_nombre }}</td>
                     <td class="px-3 py-2">{{ v.curso || '-' }}</td>
@@ -448,8 +459,11 @@ export class Reports implements OnInit {
   /** Marca o desmarca que el vendedor entregó el dinero (bloquea o desbloquea sus ventas). */
   protected async marcarEntrega(v: VentaVendedor, input: HTMLInputElement): Promise<void> {
     const entrego = input.checked;
+    const que = v.adicional_pendiente
+      ? `el adicional ($${v.adicional_pendiente})`
+      : `el dinero de sus ventas ($${v.monto})`;
     const pregunta = entrego
-      ? `¿${v.nombre} entregó el dinero de sus ventas ($${v.monto})?\n\nYa no podrá registrar participantes ni agregar tablas.`
+      ? `¿${v.nombre} entregó ${que}?\n\nYa no podrá registrar participantes ni agregar tablas.`
       : `¿Desmarcar la entrega de ${v.nombre}?\n\nPodrá volver a vender.`;
     if (!confirm(pregunta)) {
       input.checked = !entrego;
@@ -458,10 +472,12 @@ export class Reports implements OnInit {
     this.guardando.set(v.id);
     try {
       const resp = await firstValueFrom(
-        this.http.put<{ entrego_dinero: boolean; entrego_dinero_fecha: string | null }>(
-          `/api/vendedores/${v.id}/entrega-dinero`,
-          { entrego },
-        ),
+        this.http.put<{
+          entrego_dinero: boolean;
+          entrego_dinero_fecha: string | null;
+          monto_entregado: number;
+          adicional_pendiente: number;
+        }>(`/api/vendedores/${v.id}/entrega-dinero`, { entrego }),
       );
       const r = this.reportes();
       if (r) {

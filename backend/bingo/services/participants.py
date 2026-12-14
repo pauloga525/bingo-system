@@ -17,8 +17,8 @@ Invariantes que este servicio mantiene en todos los flujos:
   alumnos; esas ventas quedan con su rol (venta externa del rol, no del curso).
   Pueden agregar tablas a cualquier alumno. Ver ``domain/roles.py``.
 - Solo el administrador quita tablas o elimina participantes.
-- Un vendedor que ya entregó el dinero a Financiero no puede vender más
-  (``services/entregas.py``).
+- Un vendedor que ya entregó el dinero a Financiero, o un animador con el
+  bloqueo general del administrador, no puede vender (``services/entregas.py``).
 - Toda venta lleva el **correo** del comprador (obligatorio): ahí se le envían
   sus tablas. Si es alumno debe ser su correo institucional y se guarda también
   en su ficha de ``Estudiantes`` (con él inicia sesión y ve sus tablas).
@@ -346,7 +346,7 @@ class ParticipantService:
             data["registrado_por"], "El campo 'registrado_por' debe ser un ID de usuario válido."
         )
         seller = self.get_user(seller_id)
-        ensure_can_sell(seller)
+        ensure_can_sell(self.cols, seller)
         tipo, rol = self._sale_type(seller, data.get("tipo"), data.get("rol_venta"))
         if not nombre:
             raise ApiError("El campo 'nombre' es obligatorio.")
@@ -436,7 +436,7 @@ class ParticipantService:
         participante = self.get_participant(participant_id)
         actor_id = require_object_id(usuario_id, "ID de usuario inválido.")
         actor = self.get_user(actor_id)
-        ensure_can_sell(actor)
+        ensure_can_sell(self.cols, actor)
         rol = self._rol_to_add(actor, participante, rol_venta)
 
         table_ids = self._take_tables(allow_serials, refs, cantidad, participant_id)

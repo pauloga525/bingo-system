@@ -38,6 +38,7 @@ _USER_FIELDS = {
     "roles": 1,
     "entrego_dinero": 1,
     "entrego_dinero_fecha": 1,
+    "monto_entregado": 1,
 }
 _PROMOS = tuple(PROMOCIONES)
 
@@ -196,6 +197,7 @@ class ReportService:
                 "curso_key": curso_animador.get(str(u["_id"])),
                 "entrego_dinero": bool(u.get("entrego_dinero")),
                 "entrego_dinero_fecha": u.get("entrego_dinero_fecha"),
+                "monto_entregado": safe_int(u.get("monto_entregado"), 0),
             }
         por_vendedor: dict[str, dict[str, Any]] = {uid: _ventas_vacias() for uid in usuarios}
         por_rol: dict[str, dict[str, Any]] = {rol: _ventas_vacias() for rol in (*ROLES, ADMIN_ROL)}
@@ -258,6 +260,13 @@ class ReportService:
                 # Ya entregó el dinero a Financiero (sus ventas quedan cerradas).
                 "entrego_dinero": usuarios[uid]["entrego_dinero"],
                 "entrego_dinero_fecha": usuarios[uid]["entrego_dinero_fecha"],
+                # Ya entregado antes; si se le habilitó de nuevo, Financiero cobra la diferencia.
+                "monto_entregado": usuarios[uid]["monto_entregado"],
+                "adicional_pendiente": (
+                    max(ventas["monto"] - usuarios[uid]["monto_entregado"], 0)
+                    if usuarios[uid]["monto_entregado"] and not usuarios[uid]["entrego_dinero"]
+                    else 0
+                ),
                 **ventas,
             }
             for uid, ventas in por_vendedor.items()

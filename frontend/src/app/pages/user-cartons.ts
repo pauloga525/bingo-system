@@ -23,7 +23,7 @@ import { conMensaje } from '../core/loading';
 import { SessionService } from '../core/session';
 import { Tabla } from '../core/tablas';
 import { VentaParticipante } from './add-user';
-import { AVISO_VENTAS_CERRADAS, Participante } from './user-list';
+import { Participante, avisoVentasCerradas } from './user-list';
 
 @Component({
   selector: 'app-user-cartons',
@@ -99,7 +99,7 @@ import { AVISO_VENTAS_CERRADAS, Participante } from './user-list';
             <div
               class="mt-4 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200 px-4 py-3 rounded-lg text-sm"
             >
-              {{ avisoCerradas }}
+              {{ avisoCerradas() }}
             </div>
           }
           @if (participante()?.ventas?.length) {
@@ -233,7 +233,7 @@ export class UserCartons implements OnInit {
   protected readonly search = signal('');
   /** El vendedor ya entregó el dinero: no puede agregar tablas. */
   protected readonly ventasCerradas = signal(false);
-  protected readonly avisoCerradas = AVISO_VENTAS_CERRADAS;
+  protected readonly avisoCerradas = signal('');
   protected readonly filtrados = computed(() => {
     const q = this.search().toLowerCase();
     return this.cartones().filter((c) => (c.serial || '').toLowerCase().includes(q));
@@ -257,9 +257,14 @@ export class UserCartons implements OnInit {
             participante?: Participante & { ventas?: VentaParticipante[] };
           }>(`/api/participante/${this.userId()}`),
         ),
-        firstValueFrom(this.http.get<{ ventas_cerradas?: boolean }>('/api/cola-tablas')),
+        firstValueFrom(
+          this.http.get<{ ventas_cerradas?: boolean; motivo_cierre?: string | null }>(
+            '/api/cola-tablas',
+          ),
+        ),
       ]);
       this.ventasCerradas.set(!!cola.ventas_cerradas);
+      this.avisoCerradas.set(avisoVentasCerradas(cola.motivo_cierre));
       if (!resp.success) return;
       this.cartones.set(resp.tablas || []);
       this.participante.set(ficha.participante || null);

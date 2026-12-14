@@ -46,6 +46,17 @@ interface Animador extends CursoBase {
   ultimo_ingreso: string | null;
   /** Tablas vendidas y monto (las tablas se venden en cola, sin reservas). */
   ventas?: { tablas: number; monto: number };
+  /** Si puede vender ahora (ni entregó el dinero ni lo bloquea el administrador). */
+  puede_vender?: boolean;
+  /** Financiero marcó que entregó el dinero. */
+  entrego_dinero?: boolean;
+  /** Bloqueado por el bloqueo general de animadores. */
+  bloqueado_admin?: boolean;
+  /** Habilitado por el administrador como excepción al bloqueo general. */
+  ventas_habilitadas_admin?: boolean;
+  monto_entregado?: number;
+  /** Vendido después de la última entrega: Financiero debe cobrarlo. */
+  adicional_pendiente?: number;
 }
 
 interface Curso extends CursoBase {
@@ -68,7 +79,7 @@ const cursoKey = (c: CursoBase): string =>
 const cursoNombre = (c: CursoBase): string =>
   [c.curso, c.especialidad, `${c.nivel}°`, c.paralelo].filter(Boolean).join(' · ');
 
-const HEADERS = ['Nombre', 'Rol', 'Correo', 'Estado', 'Curso asignado', 'Vendidas', ''];
+const HEADERS = ['Nombre', 'Rol', 'Correo', 'Estado', 'Curso asignado', 'Vendidas', 'Ventas', ''];
 
 interface IntentoRechazado {
   correo: string;
@@ -156,6 +167,49 @@ const ESTADOS: Record<Animador['estado'], { texto: string; clase: string }> = {
         </div>
       }
 
+      <!-- Bloqueo general de ventas de animadores (solo admin) -->
+      <div
+        class="mb-4 rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3"
+        [class]="
+          bloqueoGeneral()
+            ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-900/20'
+            : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'
+        "
+      >
+        <div>
+          <h2 class="font-semibold text-gray-900 dark:text-white">Ventas de animadores</h2>
+          <p class="text-sm text-gray-600 dark:text-gray-300">
+            @if (bloqueoGeneral()) {
+              Cerradas: ningún animador puede registrar participantes ni agregar tablas{{
+                excepciones() ? ' (' + excepciones() + ' habilitado(s) como excepción)' : ''
+              }}. Financiero sigue viendo a los animadores igual que antes.
+            } @else {
+              Abiertas: los animadores pueden vender (salvo los que ya entregaron el dinero).
+            }
+          </p>
+        </div>
+        <label class="flex items-center gap-3 cursor-pointer select-none">
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-200">
+            Bloquear a todos los animadores
+          </span>
+          <button
+            type="button"
+            role="switch"
+            [attr.aria-checked]="bloqueoGeneral()"
+            aria-label="Bloquear las ventas de todos los animadores"
+            (click)="cambiarBloqueoGeneral()"
+            [disabled]="guardandoBloqueo()"
+            class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-60"
+            [class]="bloqueoGeneral() ? 'bg-red-600' : 'bg-gray-300 dark:bg-gray-600'"
+          >
+            <span
+              class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform"
+              [class]="bloqueoGeneral() ? 'translate-x-5' : 'translate-x-0.5'"
+            ></span>
+          </button>
+        </label>
+      </div>
+
       <div class="flex flex-wrap gap-2 mb-4">
         <form (submit)="$event.preventDefault(); cargar()" class="flex gap-2">
           <input
@@ -238,6 +292,58 @@ const ESTADOS: Record<Animador['estado'], { texto: string; clase: string }> = {
                     {{ a.ventas?.tablas || 0 }} (\${{ a.ventas?.monto || 0 }})
                   </td>
                   <td class="px-3 py-2 whitespace-nowrap">
+                    @if (a.usuario_id) {
+                      <div class="flex flex-col items-start gap-1">
+                        @if (a.entrego_dinero) {
+                          <span class="text-xs px-2 py-0.5 rounded bg-green-100 text-green-800"
+                            >Entregó el dinero</span
+                          >
+                        } @else if (a.bloqueado_admin) {
+                          <span class="text-xs px-2 py-0.5 rounded bg-red-100 text-red-800"
+                            >Bloqueado</span
+                          >
+                        } @else if (a.ventas_habilitadas_admin && bloqueoGeneral()) {
+                          <span class="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-800"
+                            >Habilitado (excepción)</span
+                          >
+                        } @else {
+                          <span class="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700"
+                            >Puede vender</span
+                          >
+                        }
+                        @if (a.adicional_pendiente) {
+                          <span class="text-xs text-amber-700 dark:text-amber-300"
+                            >Adicional por cobrar: \${{ a.adicional_pendiente }}</span
+                          >
+                        }
+                        @if (!a.puede_vender) {
+                          <button
+                            type="button"
+                            (click)="habilitarVentas(a, true)"
+                            class="text-xs text-blue-600 hover:underline"
+                            [title]="
+                              a.entrego_dinero
+                                ? 'Vuelve a vender; Financiero le cobrará el adicional'
+                                : 'Habilitar como excepción al bloqueo general'
+                            "
+                          >
+                            Habilitar ventas
+                          </button>
+                        } @else if (a.ventas_habilitadas_admin && bloqueoGeneral()) {
+                          <button
+                            type="button"
+                            (click)="habilitarVentas(a, false)"
+                            class="text-xs text-red-600 hover:underline"
+                          >
+                            Bloquear de nuevo
+                          </button>
+                        }
+                      </div>
+                    } @else {
+                      <span class="text-xs text-gray-400">-</span>
+                    }
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">
                     <button
                       type="button"
                       (click)="editar(a)"
@@ -311,6 +417,12 @@ export class AnimadoresAdmin implements OnInit {
   protected readonly rolOpciones = ROL_OPCIONES;
 
   protected readonly animadores = signal<Animador[]>([]);
+  /** Bloqueo general de ventas de animadores. */
+  protected readonly bloqueoGeneral = signal(false);
+  protected readonly guardandoBloqueo = signal(false);
+  protected readonly excepciones = computed(
+    () => this.animadores().filter((a) => a.ventas_habilitadas_admin).length,
+  );
   protected readonly cursos = signal<Curso[]>([]);
   protected readonly search = signal('');
   protected readonly filtro = signal<Filtro>('todos');
@@ -423,14 +535,16 @@ export class AnimadoresAdmin implements OnInit {
     this.loading.set(true);
     this.error.set('');
     try {
-      const [data, cursos] = await Promise.all([
+      const [data, cursos, config] = await Promise.all([
         firstValueFrom(
           this.http.get<{ animadores?: Animador[] }>('/api/animadores', {
             params: { search: this.search() },
           }),
         ),
         firstValueFrom(this.http.get<{ cursos?: Curso[] }>('/api/cursos')),
+        firstValueFrom(this.http.get<{ animadores_bloqueados?: boolean }>('/api/config/ventas')),
       ]);
+      this.bloqueoGeneral.set(!!config.animadores_bloqueados);
       this.animadores.set(data.animadores || []);
       this.cursos.set(cursos.cursos || []);
       const intentos = await firstValueFrom(
@@ -441,6 +555,44 @@ export class AnimadoresAdmin implements OnInit {
       this.error.set(errorMessage(err, 'Error al cargar animadores.'));
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  /** Activa o quita el bloqueo general de ventas de los animadores. */
+  protected async cambiarBloqueoGeneral(): Promise<void> {
+    const bloquear = !this.bloqueoGeneral();
+    const pregunta = bloquear
+      ? '¿Bloquear las ventas de TODOS los animadores?\n\nNo podrán registrar participantes ni agregar tablas. Podrá habilitar a algunos como excepción. Financiero seguirá viéndolos igual.'
+      : '¿Abrir de nuevo las ventas de los animadores?';
+    if (!confirm(pregunta)) return;
+    this.guardandoBloqueo.set(true);
+    try {
+      await firstValueFrom(
+        this.http.put('/api/config/ventas', { animadores_bloqueados: bloquear }),
+      );
+      await this.cargar();
+    } catch (err) {
+      alert(errorMessage(err, 'No se pudo cambiar el bloqueo.'));
+    } finally {
+      this.guardandoBloqueo.set(false);
+    }
+  }
+
+  /** Habilita las ventas de un vendedor (excepción o reabrir tras pagar) o lo vuelve a bloquear. */
+  protected async habilitarVentas(a: Animador, habilitar: boolean): Promise<void> {
+    const pregunta = !habilitar
+      ? `¿Bloquear de nuevo las ventas de ${a.nombre}?`
+      : a.entrego_dinero
+        ? `${a.nombre} ya entregó el dinero ($${a.monto_entregado || 0}).\n\n¿Habilitarlo para vender de nuevo? Financiero lo verá como pendiente para cobrarle el adicional.`
+        : `¿Habilitar a ${a.nombre} para vender aunque las ventas de animadores estén bloqueadas?`;
+    if (!confirm(pregunta)) return;
+    try {
+      await firstValueFrom(
+        this.http.put(`/api/animadores/${a._id}/ventas`, { habilitado: habilitar }),
+      );
+      await this.cargar();
+    } catch (err) {
+      alert(errorMessage(err, 'No se pudo cambiar las ventas del vendedor.'));
     }
   }
 

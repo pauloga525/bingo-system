@@ -12,6 +12,7 @@ from ..db import get_db
 from ..errors import ApiError, NotFound
 from ..services.animators import AnimatorService
 from ..services.animators_import import AnimatorImport
+from ..services.entregas import animadores_bloqueados, configurar_bloqueo, habilitar_vendedor
 from ..services.new_game import NewGameService
 from ..services.purge import ParticipantPurge
 from ..services.students import StudentService, serialize_student
@@ -41,6 +42,32 @@ def _students() -> StudentService:
 def listar_animadores() -> Response:
     animadores = _animators().list_all(request.args.get("search", "").strip())
     return jsonify({"success": True, "animadores": animadores, "total": len(animadores)})
+
+
+@bp.get("/config/ventas")
+@require_admin
+def ver_config_ventas() -> Response:
+    return jsonify({"success": True, "animadores_bloqueados": animadores_bloqueados(get_db())})
+
+
+@bp.put("/config/ventas")
+@require_admin
+def guardar_config_ventas() -> Response:
+    """Bloqueo general: ``{"animadores_bloqueados": true}`` cierra las ventas de todos los animadores."""
+    estado = configurar_bloqueo(get_db(), bool(json_body().get("animadores_bloqueados")), current_identity().user_id)
+    return jsonify({"success": True, **estado})
+
+
+@bp.put("/animadores/<animador_id>/ventas")
+@require_admin
+def habilitar_ventas_animador(animador_id: str) -> Response:
+    """``{"habilitado": true}`` habilita al vendedor (excepción del bloqueo o reabrir tras pagar)."""
+    svc = _animators()
+    user = svc.linked_user(svc.get(animador_id))
+    if not user:
+        raise NotFound("El vendedor no tiene cuenta de usuario.")
+    estado = habilitar_vendedor(get_db(), user["_id"], bool(json_body().get("habilitado")), current_identity().user_id)
+    return jsonify({"success": True, **estado})
 
 
 @bp.get("/animadores/<animador_id>")

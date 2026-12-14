@@ -84,6 +84,7 @@ def test_sales_take_consecutive_tables_from_the_queue(client: FlaskClient, cols:
         "disponibles": 20,
         "siguiente": "CARD00001",
         "ventas_cerradas": False,
+        "motivo_cierre": None,
     }
     vista = client.post("/api/obtenerTablasConsecutivas", json={"cantidad_tablas": 3}).json
     assert vista["tablas_consecutivas"] == ["CARD00001", "CARD00002", "CARD00003"]

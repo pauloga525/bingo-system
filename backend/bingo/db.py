@@ -36,6 +36,8 @@ class Collections:
     codes: Collection[Doc]
     # Correos que intentaron entrar al panel sin estar autorizados.
     access_log: Collection[Doc]
+    # Ajustes generales (p. ej. bloqueo de ventas de animadores).
+    config: Collection[Doc]
 
     @classmethod
     def from_client(cls, client: MongoClient[Doc], db_name: str) -> Collections:
@@ -52,6 +54,7 @@ class Collections:
             animators=db["Animadores"],
             codes=db["CodigosAcceso"],
             access_log=db["IntentosAcceso"],
+            config=db["Configuracion"],
         )
 
 
