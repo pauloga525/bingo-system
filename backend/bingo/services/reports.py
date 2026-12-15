@@ -205,10 +205,15 @@ class ReportService:
         user_ids |= {v.get("vendedor") for p in participantes for v in p.get("ventas") or [] if v.get("vendedor")}
         usuarios: dict[str, dict[str, Any]] = {}
         curso_animador = _cursos_del_animador(self.cols)
-        # Todos los vendedores (aunque no hayan vendido) más quienes registraron participantes.
-        for u in self.cols.users.find(
-            {"$or": [{"tipo_usuario": {"$ne": 0}}, {"_id": {"$in": list(user_ids)}}]}, _USER_FIELDS
-        ):
+        # Los vendedores de ``Animadores`` (aunque no hayan vendido) más quienes vendieron.
+        # Las cuentas antiguas de Users sin vendedor enlazado ni ventas no se listan: si no,
+        # salen repetidas (mismo nombre, en $0) junto a la cuenta actual.
+        user_ids |= {
+            uid
+            for a in self.cols.animators.find({"usuario_id": {"$ne": None}}, {"usuario_id": 1})
+            if (uid := try_object_id(a.get("usuario_id")))
+        }
+        for u in self.cols.users.find({"_id": {"$in": list(user_ids)}}, _USER_FIELDS):
             usuarios[str(u["_id"])] = {
                 "nombre": u.get("nombres_completos") or u.get("usuario") or "Desconocido",
                 "rol": rol_de(u),

@@ -99,3 +99,19 @@ def test_columna_curso_del_vendedor(client: FlaskClient, seed: Seed) -> None:
     assert vendedores[str(seed.ana)]["curso"] == "BACHILLERATO · Ciencias · 1° · A"
     assert vendedores[str(seed.beto)]["curso"] == "BACHILLERATO · Ciencias · 1° · B"
     assert vendedores[fin_id]["curso"] is None  # sin curso: el panel muestra "-"
+
+
+def test_cuenta_antigua_sin_vendedor_no_sale_repetida(client: FlaskClient, cols: Collections, seed: Seed) -> None:
+    # Cuenta de una temporada anterior: mismo nombre que ANA, sin animador enlazado ni ventas.
+    antigua = cols.users.insert_one(
+        {"usuario": "ANA_VIEJA", "nombres_completos": "Nombre ANA", "tipo_usuario": 1, "paralelo": "C"}
+    ).inserted_id
+    vendedores = {v["id"] for v in _reporte(client)["ventas_por_vendedor"]}
+    assert str(antigua) not in vendedores
+    assert {str(seed.ana), str(seed.beto)} <= vendedores
+
+    # Si la cuenta antigua tiene ventas, sí se lista (no se pierde dinero del reporte).
+    cols.participants.insert_one(
+        {"nombre": "X", "cedula": "0100000099", "tablas": [], "registrado_por": antigua, "total_pagar": 3}
+    )
+    assert str(antigua) in {v["id"] for v in _reporte(client)["ventas_por_vendedor"]}
