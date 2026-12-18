@@ -34,7 +34,7 @@ export interface Usuario {
   cargos_nombres?: Record<string, string>;
   /** true si no tiene el rol animador (no tiene curso). */
   solo_externos?: boolean;
-  /** A quién puede vender: alumno, docente (solo animador) y externo. */
+  /** A quién puede vender: alumno, docente y externo (todos los roles). */
   tipos_venta?: TipoVenta[];
   ve_reportes?: boolean;
   /** Primer ingreso de un vendedor: debe confirmar su nombre. */
@@ -95,10 +95,7 @@ export class SessionService {
   readonly soloExternos = computed(() => !!this._user()?.solo_externos);
   readonly tiposVenta = computed<TipoVenta[]>(() => {
     const t = this._user()?.tipos_venta;
-    if (t?.length) return t;
-    return this.isAdmin() || this.tieneCurso()
-      ? ['alumno', 'docente', 'externo']
-      : ['alumno', 'externo'];
+    return t?.length ? t : ['alumno', 'docente', 'externo'];
   });
   /** Reportes: administrador y rol Financiero (el servidor también lo valida). */
   readonly veReportes = computed(

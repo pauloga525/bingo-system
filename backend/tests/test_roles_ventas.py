@@ -116,14 +116,17 @@ def test_perfil_y_venta_solo_externos(admin: FlaskClient, cols: Collections, see
         "registrado_por": uid,
         "cantidad_tablas": 2,
     }
-    resp = admin.post("/api/registrarParticipante", json={**body, "tipo": "docente"})
-    assert resp.status_code == 403 and "alumnos y externos" in resp.json["message"]
     resp = admin.post("/api/registrarParticipante", json={**body, "tipo": "externo"})
     assert resp.status_code == 201, resp.json
     p = cols.participants.find_one({"cedula": "0999999991"})
     assert p is not None and p["tipo"] == "externo" and p["rol_vendedor"] == "oratorio" and p["total_pagar"] == 5
+    # También vende a docentes (venta externa del rol).
+    resp = admin.post("/api/registrarParticipante", json={**body, "cedula": "0999999993", "tipo": "docente"})
+    assert resp.status_code == 201, resp.json
+    d = cols.participants.find_one({"cedula": "0999999993"})
+    assert d is not None and d["tipo"] == "docente" and d["rol_vendedor"] == "oratorio"
 
-    # Registro automático: sin tipo se asume externo; con otro tipo se rechaza.
+    # Registro automático: sin tipo se asume externo.
     auto = {
         "nombre": "Ext2",
         "cedula": "0999999992",
@@ -131,7 +134,6 @@ def test_perfil_y_venta_solo_externos(admin: FlaskClient, cols: Collections, see
         "registrado_por": uid,
         "cantidad_tablas": 1,
     }
-    assert admin.post("/api/registrarParticipanteAuto", json={**auto, "tipo": "docente"}).status_code == 403
     assert admin.post("/api/registrarParticipanteAuto", json=auto).status_code == 201
     p2 = cols.participants.find_one({"cedula": "0999999992"})
     assert p2 is not None and p2["tipo"] == "externo" and p2["total_pagar"] == 3

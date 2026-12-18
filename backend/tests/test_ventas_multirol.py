@@ -76,7 +76,7 @@ def test_roles_helpers_multirol() -> None:
     assert roles_de({"roles": ["oratorio", "x"], "rol": "animador"}) == ["oratorio"]
     assert roles_de({"roles": [], "rol": "parroquia"}) == ["parroquia"]
     assert roles_de({"tipo_usuario": 0, "roles": ["financiero"]}) == ["admin"]
-    assert tipos_venta(["secretaria"]) == ["alumno", "externo"]
+    assert tipos_venta(["secretaria"]) == ["alumno", "docente", "externo"]
     assert "docente" in tipos_venta(["financiero", "animador"])
     # Sin rol pedido: alumnos con animador si lo tiene; externos con el rol principal.
     assert rol_para_venta(["financiero", "animador"], "alumno") == "animador"
@@ -85,8 +85,7 @@ def test_roles_helpers_multirol() -> None:
     assert rol_para_venta(["admin"], "externo", "secretaria") == "admin"
     with pytest.raises(ApiError):
         rol_para_venta(["secretaria"], "externo", "financiero")  # no es su rol
-    with pytest.raises(ApiError):
-        rol_para_venta(["secretaria"], "docente")
+    assert rol_para_venta(["secretaria"], "docente") == "secretaria"
     with pytest.raises(ApiError):
         rol_para_venta(["animador"], "alumno", permitidos=["secretaria"])
 
@@ -136,7 +135,7 @@ def test_secretaria_vende_a_alumno_como_venta_externa(admin: FlaskClient, cols: 
     v = _vendedor(admin, "secre@uets.edu.ec", "secretaria")
     login_as(admin, "secre@uets.edu.ec")
     perfil = admin.get("/api/auth/me").json["usuario"]
-    assert perfil["tipos_venta"] == ["alumno", "externo"] and perfil["ve_reportes"] is False
+    assert perfil["tipos_venta"] == ["alumno", "docente", "externo"] and perfil["ve_reportes"] is False
 
     resp = _venta(admin, v["usuario_id"], 2, nivelCurso="Primero de Bachillerato", paralelo="A")
     assert resp.status_code == 201, resp.json

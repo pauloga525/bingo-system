@@ -7,8 +7,8 @@ panel. Diferencias:
 - ``animador``: puede tener un curso y vende a alumnos, docentes y externos.
   Sus ventas a alumnos cuentan para el curso.
 - Los demás roles (secretaría, financiero, parroquia, oratorio, tecniclub) no
-  tienen curso; venden a externos y también a alumnos, pero esas ventas cuentan
-  como **venta externa del rol** que vende, no del curso del alumno.
+  tienen curso; venden a todos (alumnos, docentes y externos), pero esas ventas
+  cuentan como **venta externa del rol** que vende, no del curso del alumno.
 
 Cada venta guarda el rol con el que se hizo (``rol`` en el registro de la
 venta). El administrador es aparte (``tipo_usuario`` 0) y aparece como ``admin``.
@@ -98,10 +98,8 @@ def solo_externos(rol: str) -> bool:
 
 
 def tipos_venta(roles: list[str]) -> list[str]:
-    """Tipos de participante que puede registrar quien tiene esos roles."""
-    if ADMIN_ROL in roles or ANIMADOR_ROL in roles:
-        return [ALUMNO, DOCENTE, EXTERNO]
-    return [ALUMNO, EXTERNO]
+    """Tipos de participante que puede registrar quien tiene esos roles: todos los roles venden a todos."""
+    return [ALUMNO, DOCENTE, EXTERNO]
 
 
 def rol_para_venta(roles: list[str], tipo: str, pedido: Any = None, permitidos: list[str] | None = None) -> str:
@@ -124,6 +122,4 @@ def rol_para_venta(roles: list[str], tipo: str, pedido: Any = None, permitidos: 
         rol = ANIMADOR_ROL
     else:
         rol = opciones[0]
-    if tipo == DOCENTE and rol != ANIMADOR_ROL:
-        raise Forbidden(f"El rol {ETIQUETAS[rol]} vende solo a alumnos y externos.")
     return rol

@@ -352,7 +352,7 @@ export class AddUser {
 
   protected readonly usuario = this.session.user;
 
-  /** Tipos que puede vender según sus roles (docente: solo con rol animador). */
+  /** Tipos que puede vender (todos los roles venden a alumnos, docentes y externos). */
   protected readonly tipos = this.session.tiposVenta;
   protected readonly tipo = signal<Tipo>(
     this.session.tieneCurso() || this.session.isAdmin() ? 'alumno' : 'externo',
@@ -370,10 +370,9 @@ export class AddUser {
   protected readonly buscando = signal(false);
   protected readonly guardando = signal(false);
 
-  /** Roles que puede usar en esta venta: docentes solo como animador; alumnos ajenos sin curso. */
+  /** Roles que puede usar en esta venta: a participantes ajenos, solo los roles sin curso. */
   protected readonly permitidosRol = computed<Cargo[] | null>(() => {
     const cargos = this.session.cargosVenta();
-    if (this.tipo() === 'docente') return ['animador'];
     const e = this.existente();
     const id = this.usuario()?.id;
     if (e && !e.ventas.some((v) => v.vendedor === id)) {
