@@ -1,7 +1,9 @@
 """Estado de la partida en curso.
 
 La partida se juega sobre un snapshot JSON (``jsons/bingo_cards_active_*.json``)
-reconstruido desde MongoDB con las tablas asignadas y no ganadoras.
+reconstruido desde MongoDB. **Solo entran en juego las tablas que tienen un
+participante**: vendidas (``stateAsigned``), presentes en ``tablas`` de algún
+participante y que aún no ganaron. Las tablas sin participante nunca juegan.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from ..domain.cards import (
 )
 from ..domain.serials import safe_filename_part
 from ..errors import ApiError, Conflict, NotFound
+from ..utils import try_object_id
 from .pdf_render import render_cards_pdf, render_winner_pdf
 
 logger = logging.getLogger(__name__)
@@ -41,21 +44,19 @@ class GameService:
 
     # ------------------------------------------------------------------ JSON
     def active_cards_path(self) -> Path | None:
-        """Snapshot activo: el ``bingo_cards_active_*`` más reciente.
+        """Snapshot activo: el ``bingo_cards_active_*`` más reciente (lo crea ``/reset``).
 
-        Si no existe ninguno se usa el JSON más reciente de la carpeta
-        (comportamiento anterior). Así ``/generate`` y ``/upload`` ya no
-        reemplazan la partida en curso con *todos* los cartones.
+        Sin snapshot activo no hay partida: nunca se usa el JSON de ``/generate``
+        o ``/upload``, que trae *todas* las tablas, también las que no tienen
+        participante.
         """
         folder = self.settings.json_dir
         if not folder.is_dir():
             return None
-        files = [f for f in folder.glob("*.json") if f.is_file()]
-        active = [f for f in files if f.name.startswith(ACTIVE_PREFIX)]
-        candidates = active or files
-        if not candidates:
+        active = [f for f in folder.glob(f"{ACTIVE_PREFIX}*.json") if f.is_file()]
+        if not active:
             return None
-        return max(candidates, key=lambda f: f.stat().st_mtime)
+        return max(active, key=lambda f: f.stat().st_mtime)
 
     def current_cards(self) -> list[dict[str, Any]]:
         path = self.active_cards_path()
@@ -89,8 +90,11 @@ class GameService:
             marks = card.get("marks") or [[False] * GRID for _ in range(GRID)]
             aciertos = count_hits(matrix, marks)
             won = aciertos == GRID * GRID
-            if won:
+            if won and self._has_participant(card["serial"]):
                 self._persist_winner(card["serial"], matrix)
+            elif won:
+                # Su participante se eliminó durante la partida: ya no juega.
+                continue
             progreso.append({"serial": card["serial"], "aciertos": aciertos, "won": won})
         progreso.sort(key=lambda p: p["aciertos"], reverse=True)
         return {"top3": progreso[:3], "ganadores": [p for p in progreso if p["won"]]}
@@ -122,14 +126,35 @@ class GameService:
         render_winner_pdf(path, serial, matrix, marks)
         return path
 
+    def _participant_table_ids(self) -> set[Any]:
+        """Ids de las tablas que figuran en ``tablas`` de algún participante."""
+        ids: set[Any] = set()
+        for p in self.cols.participants.find({"tablas.0": {"$exists": True}}, {"tablas": 1}):
+            ids.update(oid for t in p.get("tablas") or [] if (oid := try_object_id(t)))
+        return ids
+
+    def _has_participant(self, serial: str) -> bool:
+        tabla = self.cols.tables.find_one({"serial": serial, "stateAsigned": True}, {"_id": 1})
+        if tabla is None:
+            return False
+        tid = tabla["_id"]
+        return self.cols.participants.count_documents({"tablas": {"$in": [tid, str(tid)]}}, limit=1) > 0
+
     def rebuild_active_json(self) -> dict[str, Any]:
-        """Reinicia la partida con las tablas asignadas que aún no ganaron."""
+        """Reinicia la partida solo con las tablas que tienen participante y aún no ganaron."""
+        con_participante = self._participant_table_ids()
         rows = list(
             self.cols.tables.find(
-                {"won": {"$ne": True}, "stateAsigned": True},
+                {"_id": {"$in": list(con_participante)}, "won": {"$ne": True}, "stateAsigned": True},
                 {"serial": 1, "matrix": 1},
-            )
+            ).sort("serial", 1)
         )
+        # Marcadas como vendidas pero sin participante (datos inconsistentes): no juegan.
+        huerfanas = self.cols.tables.count_documents(
+            {"stateAsigned": True, "won": {"$ne": True}, "_id": {"$nin": list(con_participante)}}
+        )
+        if huerfanas:
+            logger.warning("Reinicio: %d tablas marcadas como vendidas sin participante quedan fuera", huerfanas)
         cards = []
         for row in rows:
             matrix = row.get("matrix") or [[None] * GRID for _ in range(GRID)]
@@ -145,21 +170,26 @@ class GameService:
         if not cards:
             return {
                 "success": True,
-                "message": "No hay cartones activos (ninguna tabla asignada pendiente de ganar)",
+                "message": "No hay cartones activos (ninguna tabla con participante pendiente de ganar)",
                 "removed_winners": 0,
                 "json_path": str(output),
+                "active_count": 0,
+                "sin_participante": huerfanas,
             }
 
         winners_count = self.cols.tables.count_documents({"won": True})
-        message = f"Juego reiniciado — JSON reconstruido desde DB. Cartones activos: {len(cards)}"
+        message = f"Juego reiniciado — solo tablas con participante. Cartones activos: {len(cards)}"
         if winners_count:
             message += f" — cartones ganadores detectados en DB: {winners_count}"
+        if huerfanas:
+            message += f" — {huerfanas} tablas marcadas como vendidas sin participante quedan fuera"
         return {
             "success": True,
             "message": message,
             "removed_winners": winners_count,
             "json_path": str(output),
             "active_count": len(cards),
+            "sin_participante": huerfanas,
         }
 
     def _prune_active_snapshots(self) -> None:

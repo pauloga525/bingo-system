@@ -42,6 +42,37 @@ def test_reset_plays_only_assigned_non_winner_tables(client: FlaskClient, cols: 
     assert [c["serial"] for c in client.get("/get_cards").json] == ["CARD00001"]
 
 
+def test_solo_juegan_las_tablas_con_participante(client: FlaskClient, cols: Collections, seed: Seed) -> None:
+    register(client, seed.ana, "0101", ["CARD00001"])
+    # Marcada como vendida pero sin participante (dato inconsistente): no entra en juego.
+    cols.tables.update_one({"serial": "CARD00005"}, {"$set": {"stateAsigned": True}})
+    resp = client.post("/reset").json
+    assert resp["active_count"] == 1 and resp["sin_participante"] == 1
+    assert "sin participante" in resp["message"]
+    assert [c["serial"] for c in client.get("/get_cards").json] == ["CARD00001"]
+
+
+def test_sin_partida_iniciada_no_juega_ninguna_tabla(client: FlaskClient, settings: Settings, seed: Seed) -> None:
+    # El JSON de /generate o /upload trae todas las tablas: nunca se usa como partida.
+    settings.json_dir.mkdir(parents=True, exist_ok=True)
+    (settings.json_dir / "bingo_cards_20.json").write_text(
+        json.dumps([{"serial": "CARD00003", "matrix": [[1] * 5] * 5}]), encoding="utf-8"
+    )
+    assert client.get("/get_cards").json == []
+    assert client.post("/mark", json={"num": 1}).status_code == 400
+
+
+def test_ganador_cuyo_participante_se_elimino_no_cuenta(client: FlaskClient, cols: Collections, seed: Seed) -> None:
+    register(client, seed.ana, "0101", ["CARD00001"])
+    client.post("/reset")
+    cols.participants.delete_one({"cedula": "0101"})
+    cols.tables.update_one({"serial": "CARD00001"}, {"$set": {"stateAsigned": False}})
+    for n in _numbers(cols, "CARD00001"):
+        client.post("/mark", json={"num": n})
+    assert client.get("/progress").json == {"top3": [], "ganadores": []}
+    assert cols.winners.count_documents({}) == 0
+
+
 def test_full_game_flow_marks_and_persists_winner(client: FlaskClient, cols: Collections, seed: Seed) -> None:
     register(client, seed.ana, "0101", ["CARD00001"])
     client.post("/reset")
