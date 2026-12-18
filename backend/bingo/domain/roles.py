@@ -34,6 +34,9 @@ ROLES: dict[str, str] = {
 SOLO_EXTERNOS = frozenset(ROLES) - {ANIMADOR_ROL}
 # Roles que, además del administrador, pueden ver la sección Reportes.
 VEN_REPORTES = frozenset({"financiero"})
+# Roles que, como el administrador, ven y atienden a todos los participantes del sistema:
+# todos los roles sin curso. El animador solo ve a los participantes que él vendió.
+VEN_TODOS = SOLO_EXTERNOS
 EXTERNO = "externo"
 ALUMNO = "alumno"
 DOCENTE = "docente"
@@ -83,6 +86,11 @@ def rol_de(doc: dict[str, Any] | None) -> str:
 
 def etiquetas(roles: list[str]) -> str:
     return ", ".join(ETIQUETAS.get(r, r) for r in roles)
+
+
+def ve_todos(doc: dict[str, Any] | None) -> bool:
+    """Administrador o un rol sin curso (secretaría, financiero, parroquia...): ven a todos."""
+    return any(r == ADMIN_ROL or r in VEN_TODOS for r in roles_de(doc)) if doc else False
 
 
 def solo_externos(rol: str) -> bool:

@@ -16,7 +16,7 @@ from ..auth import current_identity
 from ..config import Settings
 from ..db import Doc, get_db
 from ..domain.pricing import calcular_total
-from ..domain.roles import ETIQUETAS
+from ..domain.roles import ETIQUETAS, ve_todos
 from ..errors import ApiError, Forbidden
 from ..services.notifications import TablesMailer
 from ..services.participants import ParticipantService, is_admin, sales_of, table_summary
@@ -238,14 +238,14 @@ def _sold_by_query(oid: Any) -> dict[str, Any]:
 
 @bp.get("/participantes/por-usuario/<usuario_id>")
 def participantes_por_usuario(usuario_id: str) -> Response:
-    """Participantes del usuario (o todos si el usuario es administrador)."""
+    """Participantes del usuario (todos si es administrador o un rol sin curso; el animador, los suyos)."""
     oid = require_object_id(usuario_id, "El ID del usuario no es válido.")
     cols = get_db()
     usuario = cols.users.find_one({"_id": oid}, {"password": 0})
     if not usuario:
         raise ApiError("Usuario no encontrado.", 404)
     admin = is_admin(usuario)
-    participantes = _serialize_all(cols.participants.find({} if admin else _sold_by_query(oid)))
+    participantes = _serialize_all(cols.participants.find({} if ve_todos(usuario) else _sold_by_query(oid)))
     return jsonify(
         {
             "success": True,
@@ -278,14 +278,14 @@ def todos_participantes_admin() -> Response:
 
 @bp.get("/participantes")
 def obtener_participantes() -> Response:
-    """Participantes de ``usuario_id``; el administrador ve todos si no filtra.
+    """Participantes de ``usuario_id``; el admin y los roles sin curso ven todos si no filtran.
 
     Un animador solo ve los suyos, aunque envíe ``tipo_usuario=0``.
     """
     identity = current_identity()
     usuario_id = request.args.get("usuario_id") or identity.user_id
     query: dict[str, Any] = {}
-    if not identity.is_admin or (request.args.get("tipo_usuario") != "0" and request.args.get("usuario_id")):
+    if not ve_todos(identity.user) or (request.args.get("tipo_usuario") != "0" and request.args.get("usuario_id")):
         query = _sold_by_query(require_object_id(usuario_id, "ID de usuario inválido."))
     participantes = _serialize_all(get_db().participants.find(query))
     return jsonify({"success": True, "participantes": participantes, "count": len(participantes)})

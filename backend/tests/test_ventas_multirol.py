@@ -291,3 +291,38 @@ def test_tablas_paginadas(admin: FlaskClient, cols: Collections, seed: Seed) -> 
     assert admin.get("/api/tablas?page=1&search=CARD0001").json["total"] == 10
     # Sin page: lista completa (compatibilidad).
     assert admin.get("/api/tablas").json["count"] == 20
+
+
+def test_roles_sin_curso_ven_todos_los_participantes(admin: FlaskClient, cols: Collections, seed: Seed) -> None:
+    # Un externo vendido por ANA (animadora): antes solo lo veían ANA y el administrador.
+    login_as(admin, "ana")
+    resp = admin.post(
+        "/api/registrarParticipante",
+        json={
+            "nombre": "EXT",
+            "apellido": "UNO",
+            "cedula": "0909",
+            "correo": "ext@correo.com",
+            "tipo": "externo",
+            "registrado_por": str(seed.ana),
+            "cantidad_tablas": 2,
+        },
+    )
+    assert resp.status_code == 201, resp.json
+    pid = cols.participants.find_one({"cedula": "0909"})["_id"]
+
+    for rol in ("secretaria", "financiero", "parroquia", "oratorio", "tecniclub"):
+        correo, roles = f"{rol}@uets.edu.ec", [rol]
+        uid = _vendedor(admin, correo, roles)["usuario_id"]
+        login_as(admin, correo)
+        lista = admin.get(f"/api/participantes/por-usuario/{uid}").json["participantes"]
+        assert "0909" in {p["cedula"] for p in lista}
+        assert admin.get(f"/api/participante/{pid}").status_code == 200
+        assert admin.get("/api/participante/cedula/0909").json["participante"]["puede_agregar"] is True
+        assert admin.delete(f"/api/participante/{pid}/1", json={"usuario_id": uid}).status_code == 403
+
+    # Otro animador (BETO) sigue viendo solo a los participantes que él vendió.
+    login_as(admin, "beto")
+    lista = admin.get(f"/api/participantes/por-usuario/{seed.beto}").json["participantes"]
+    assert "0909" not in {p["cedula"] for p in lista}
+    assert admin.get(f"/api/participante/{pid}").status_code == 403

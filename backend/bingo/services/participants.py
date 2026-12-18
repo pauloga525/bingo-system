@@ -45,7 +45,16 @@ from pymongo.errors import DuplicateKeyError
 
 from ..db import Collections, Doc
 from ..domain.pricing import Tarifa, calcular_total, cobro_adicional, desglose
-from ..domain.roles import ADMIN_ROL, ALUMNO, ANIMADOR_ROL, SOLO_EXTERNOS, rol_de, rol_para_venta, roles_de
+from ..domain.roles import (
+    ADMIN_ROL,
+    ALUMNO,
+    ANIMADOR_ROL,
+    SOLO_EXTERNOS,
+    rol_de,
+    rol_para_venta,
+    roles_de,
+    ve_todos,
+)
 from ..errors import ApiError, Conflict, Forbidden, NotFound
 from ..utils import require_object_id, safe_int, serialize_mongo_doc, try_object_id
 from .entregas import ensure_can_sell
@@ -171,10 +180,8 @@ class ParticipantService:
 
     @staticmethod
     def can_attend(actor: Doc, participante: Doc) -> bool:
-        """Admin, quien le vendió, o un rol sin curso si el participante es alumno."""
-        if is_admin(actor) or sold_by(participante, actor.get("_id")):
-            return True
-        return participante.get("tipo") == ALUMNO and any(r in SOLO_EXTERNOS for r in roles_de(actor))
+        """Admin, cualquier rol sin curso (secretaría, financiero, parroquia...) o quien le vendió."""
+        return ve_todos(actor) or sold_by(participante, actor.get("_id"))
 
     def _require_admin(self, usuario_id: Any) -> Doc:
         if not usuario_id:
